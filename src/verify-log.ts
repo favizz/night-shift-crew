@@ -1,6 +1,5 @@
 import crypto from "crypto";
 import fs from "fs";
-import path from "path";
 
 export function calculateHash(prevHash: string, line: string): string {
   const hash = crypto.createHash("sha256");
@@ -17,7 +16,9 @@ export function verifyLog(logFilePath: string): boolean {
   for (const line of lines) {
     const parts = JSON.parse(line);
     const { hash: currentHash, ...content } = parts;
-    const lineWithoutHash = JSON.stringify(content);
+    
+    // Deterministic stringify
+    const lineWithoutHash = JSON.stringify(content, Object.keys(content).sort());
     
     const expectedHash = calculateHash(prevHash, lineWithoutHash);
     if (currentHash !== expectedHash) {
@@ -28,8 +29,8 @@ export function verifyLog(logFilePath: string): boolean {
   return true;
 }
 
-if (require.main === module) {
-  // Simple cli implementation for verify-log
+import { fileURLToPath } from 'url';
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const logFile = process.argv[2];
   if (!verifyLog(logFile)) {
     console.error("Log verification failed!");
