@@ -61,9 +61,7 @@ export class PlannerAgent {
       return weightB - weightA;
     });
 
-    this.logger.infoLegacy(
-      `Planner Agent: Discovered ${fetchedIssues.length} issues, queued ${filteredIssues.length} unhandled issues.`
-    );
+    this.logger.log("planner", "-", "planned", `ok: ${filteredIssues.length} issues queued`, 0, process.env.TIRION_BUILD_BASE_MODEL || "unknown");
 
     currentState.queue = filteredIssues;
     currentState.phase = "fixing";

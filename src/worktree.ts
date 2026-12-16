@@ -70,6 +70,10 @@ export class GitWorktreeManager {
     }
   }
 
+  public issueFilePath(issue: SonarIssue): string {
+    return issue.component.split(":").slice(1).join(":");
+  }
+
   public getWorktreePath(branchName: string): string {
     const sanitized = branchName.replace(/[^a-zA-Z0-9-_]/g, "_");
     return path.join(this.baseWorktreeDir, sanitized);
@@ -115,10 +119,10 @@ export class GitWorktreeManager {
     const task = [
       `Fix SonarQube code smell: ${issue.key}`,
       `- Rule: ${issue.rule}`,
-      `- File: ${issue.component}`,
+      `- File: ${this.issueFilePath(issue)}`,
       issue.line ? `- Line: ${issue.line}` : "",
       `- Description: ${issue.message}`,
-      `Change as little as possible, only in that file. Do not change other files. To check your change, run only: CI=true ${this.config.testCommand} ${issue.component}. Never run a command in watch mode.`,
+      `Change as little as possible, only in that file. Do not change other files. To check your change, run only: CI=true ${this.config.testCommand} ${this.issueFilePath(issue)}. Never run a command in watch mode.`,
       `When done, stop.`
     ]
       .filter(Boolean)

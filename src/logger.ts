@@ -15,12 +15,11 @@ export class Logger {
       fs.mkdirSync(config.runsDir, { recursive: true });
     }
 
-    const today = new Date().toISOString().split("T")[0];
-    const now = new Date();
-    const tzOffset = now.getTimezoneOffset() * 60000;
-    const localISOTime = new Date(now.getTime() - tzOffset).toISOString().slice(0, 19);
-    
-    const fileDate = localISOTime.split("T")[0];
+    const today = new Date();
+    const fileDate = today.getFullYear() + "-" + 
+                     (today.getMonth() + 1).toString().padStart(2, '0') + "-" + 
+                     today.getDate().toString().padStart(2, '0');
+
     const existingRuns = fs.readdirSync(config.runsDir)
       .filter(f => f.startsWith(`${fileDate}-run-`))
       .map(f => parseInt(f.split("-run-")[1].split(".")[0], 10))
