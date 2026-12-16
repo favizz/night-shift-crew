@@ -22,7 +22,7 @@ export class Logger {
 
     const existingRuns = fs.readdirSync(config.runsDir)
       .filter(f => f.startsWith(`${fileDate}-run-`))
-      .map(f => parseInt(f.split("-run-")[1].split(".")[0], 10))
+      .map(f => Number.parseInt(f.split("-run-")[1].split(".")[0], 10))
       .sort((a, b) => b - a);
     
     const n = (existingRuns[0] || 0) + 1;

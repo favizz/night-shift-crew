@@ -32,11 +32,11 @@ export function loadConfig(overrideEnv?: Record<string, string>): Config {
   const targetRepoPath = env.TARGET_REPO_PATH || process.cwd();
   const runsDir = env.RUNS_DIR || path.join(process.cwd(), "runs");
   const stateDir = env.STATE_DIR || path.join(process.cwd(), "state");
-  const gateTimeoutMs = parseInt(env.GATE_TIMEOUT_MS || "1200000", 10);
-  const gatePollMs = parseInt(env.GATE_POLL_MS || "30000", 10);
+  const gateTimeoutMs = Number.parseInt(env.GATE_TIMEOUT_MS || "1200000", 10);
+  const gatePollMs = Number.parseInt(env.GATE_POLL_MS || "30000", 10);
   const baseBranch = env.BASE_BRANCH || "main";
   const testCommand = env.TEST_COMMAND || "npm test";
-  const maxDiffLines = parseInt(env.MAX_DIFF_LINES || "20", 10);
+  const maxDiffLines = Number.parseInt(env.MAX_DIFF_LINES || "20", 10);
 
   return {
     geminiApiKey,

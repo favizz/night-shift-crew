@@ -183,8 +183,8 @@ export class GitWorktreeManager {
     for (const line of lines) {
       const parts = line.split("\t");
       if (parts.length >= 2) {
-        added += parseInt(parts[0], 10) || 0;
-        removed += parseInt(parts[1], 10) || 0;
+        added += Number.parseInt(parts[0], 10) || 0;
+        removed += Number.parseInt(parts[1], 10) || 0;
       }
     }
 

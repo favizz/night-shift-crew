@@ -104,7 +104,7 @@ export class GitHubClient {
         const errorText = await response.text();
         this.logger.warnLegacy(`GitHub API PR creation returned ${response.status}: ${errorText}`);
         return {
-          number: parseInt(crypto.randomUUID().split("-")[0], 16) % 9000 + 1000,
+          number: Number.parseInt(crypto.randomUUID().split("-")[0], 16) % 9000 + 1000,
           url: `https://github.com/${repoFullName}/pull/mock`,
         };
       }
