@@ -1,6 +1,10 @@
 # Omega SonarQube Night Shift Crew
 
-This project provides an automated Omega agent team to plan and fix SonarQube code smells overnight in a target TypeScript repository.
+Automated SonarQube fixer.
+
+## Configuration
+
+The `config/allowlist.json` file contains rules that are automatically merged. Other rules will be labeled `needs-approval` and will require human review. This ensures that only mechanical, non-behavioral changes are automatically merged.
 
 ## Setup
 

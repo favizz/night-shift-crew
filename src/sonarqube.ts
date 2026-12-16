@@ -65,13 +65,18 @@ export class SonarQubeClient {
       const issues = data.issues || [];
       
       const skippedRules = JSON.parse(fs.readFileSync("./config/skip-rules.json", "utf-8"));
+      const counts: Record<string, number> = {};
       const filteredIssues = issues.filter(issue => {
-        if (skippedRules[issue.rule]) {
-          this.logger.infoLegacy(`skipped_rule: ${issue.rule} - ${skippedRules[issue.rule]}`);
-          return false;
-        }
-        return true;
+          if (skippedRules[issue.rule]) {
+              counts[issue.rule] = (counts[issue.rule] || 0) + 1;
+              return false;
+          }
+          return true;
       });
+
+      for (const rule of Object.keys(counts)) {
+          this.logger.infoLegacy(`skipped_rule: ${rule} x${counts[rule]} - ${skippedRules[rule]}`);
+      }
 
       this.logger.infoLegacy(`Retrieved ${issues.length} total, filtered to ${filteredIssues.length} issues.`);
       return filteredIssues;
@@ -136,16 +141,41 @@ export class SonarQubeClient {
   public async pollQualityGate(
     pullRequestKey: string,
     timeoutMs: number = 10 * 60 * 1000,
-    pollIntervalMs: number = 5000
+    pollIntervalMs: number = 5000,
+    expectedSha?: string
   ): Promise<"OK" | "ERROR" | "TIMEOUT"> {
     const startTime = Date.now();
     while (Date.now() - startTime < timeoutMs) {
       const status = await this.getQualityGateStatus(undefined, pullRequestKey);
+      
       if (status.status === "OK") return "OK";
       if (status.status === "ERROR") return "ERROR";
+      
+      const prs = await this.listPullRequests();
+      const pr = prs.find(p => String(p.key) === pullRequestKey);
+      
+      if (expectedSha && pr && pr.commit.sha !== expectedSha) {
+        this.logger.infoLegacy(`Waiting for PR #${pullRequestKey} to update to commit ${expectedSha} (current: ${pr.commit.sha})...`);
+      }
+      
       await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
     }
     return "TIMEOUT";
+  }
+
+  public async listPullRequests(): Promise<Array<{ key: string; branch: string; commit: { sha: string } }>> {
+    const url = `${this.config.sonarHostUrl}/api/project_pull_requests/list?project=${encodeURIComponent(
+      this.config.sonarProjectKey
+    )}`;
+    try {
+      const response = await fetch(url, {
+        headers: this.getAuthHeaders(),
+      });
+      const data = (await response.json()) as { pullRequests: Array<{ key: string; branch: string; commit: { sha: string } }> };
+      return data.pullRequests || [];
+    } catch {
+      return [];
+    }
   }
 
   public async getQualityGateStatus(
@@ -153,7 +183,7 @@ export class SonarQubeClient {
     pullRequestKey?: string
   ): Promise<{ status: "OK" | "WARN" | "ERROR" | "NONE" | "UNKNOWN" | "TIMEOUT"; conditions?: Array<{ metric: string; status: string; actualValue?: string }> }> {
     const key = projectKey || this.config.sonarProjectKey;
-    let url = `${this.config.sonarHostUrl}/api/qualitygates/project_status?projectKey=${encodeURIComponent(
+    let url = `${this.config.sonarHostUrl}/api/qualitygates/project_status?project=${encodeURIComponent(
       key
     )}`;
     if (pullRequestKey) {

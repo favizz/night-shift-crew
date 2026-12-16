@@ -219,6 +219,11 @@ export class GitWorktreeManager {
     return true;
   }
 
+  public async getHeadCommitSha(worktreePath: string): Promise<string> {
+    const result = await this.runner("git", ["rev-parse", "HEAD"], worktreePath);
+    return result.stdout.trim();
+  }
+
   public async commitAndPush(
     worktreePath: string,
     branchName: string,

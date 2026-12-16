@@ -41,6 +41,7 @@ describe('FixerAgent Gate', () => {
         runTirionFix: vi.fn().mockResolvedValue(true),
         runTests: vi.fn().mockResolvedValue(true),
         commitAndPush: vi.fn(),
+        getHeadCommitSha: vi.fn().mockResolvedValue('abc'),
         removeWorktree: vi.fn()
     };
     mockCheckpointManager = { save: vi.fn() };

@@ -1,12 +1,18 @@
 {
   "allowlist": [
-    "typescript:S2699",
     "typescript:S7773",
-    "typescript:S6544",
-    "typescript:S6638",
-    "typescript:S6324",
-    "typescript:S8780",
-    "typescript:S9383",
-    "typescript:S8786"
+    "typescript:S1128",
+    "typescript:S1481",
+    "typescript:S4325",
+    "typescript:S3863",
+    "typescript:S7772",
+    "typescript:S7764",
+    "typescript:S7781",
+    "typescript:S6582",
+    "typescript:S1854",
+    "typescript:S6606",
+    "typescript:S7778",
+    "typescript:S1116",
+    "typescript:S6571"
   ]
 }

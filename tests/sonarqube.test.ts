@@ -37,6 +37,6 @@ describe('SonarQubeClient', () => {
     mockFetch.mockResolvedValue({ ok: true, json: async () => ({ projectStatus: { status: 'NONE' } }) });
     const result = await client.pollQualityGate('pr1', 50, 10);
     expect(result).toBe('TIMEOUT');
-    expect(mockFetch).toHaveBeenCalledTimes(5); // Roughly 50ms / 10ms
+    expect(mockFetch).toHaveBeenCalledTimes(10);
   });
 });

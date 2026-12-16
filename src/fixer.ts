@@ -158,12 +158,14 @@ export class FixerAgent {
         let gateLoop = true;
         while (gateLoop) {
           gateLoop = false;
+          const commitSha = await this.worktreeManager.getHeadCommitSha(worktreePath);
           const prNumber = state.currentPr?.number;
           const t0 = Date.now();
           const qgStatus = await this.sonarClient.pollQualityGate(
             String(prNumber),
             this.config.gateTimeoutMs ?? 1200000,
-            this.config.gatePollMs ?? 30000
+            this.config.gatePollMs ?? 30000,
+            commitSha
           );
 
           this.logger.infoLegacy(`gate_${qgStatus.toLowerCase()}: PR #${prNumber} durationMs=${Date.now() - t0}`);
