@@ -35,6 +35,11 @@ The `config/allowlist.json` file contains rules that are automatically merged. O
    Use `--max-issues N` to limit the number of issues processed in one run.
    Use `--reset` to clear the current checkpoint and start fresh.
 
+   To verify log integrity:
+   ```bash
+   npm run verify-log -- 2026-12-17-run-3.log
+   ```
+
 ## Architecture
 
 - **Planner Agent**: Reads open SonarQube code smells, prioritizes them by severity, and queues them.

@@ -33,33 +33,31 @@ export function verifyLog(logFilePath: string): boolean {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  let logFile = process.argv[2];
-  const runsDir = path.resolve("runs");
+    const runsDir = path.resolve("runs");
+    let name = process.argv[2];
 
-  if (!logFile) {
-    const files = fs.readdirSync(runsDir)
-      .filter(f => f.endsWith('.log'))
-      .map(f => ({ name: f, time: fs.statSync(path.join(runsDir, f)).mtime.getTime() }))
-      .sort((a, b) => b.time - a.time);
-    
-    if (files.length === 0) {
-      console.error("No log files found in runs/");
+    if (!name) {
+      const files = fs.readdirSync(runsDir)
+        .filter(f => f.endsWith('.log'))
+        .map(f => ({ name: f, time: fs.statSync(path.join(runsDir, f)).mtime.getTime() }))
+        .sort((a, b) => b.time - a.time);
+      
+      if (files.length === 0) {
+        console.error("No log files found in runs/");
+        process.exit(1);
+      }
+      name = files[0].name;
+    } else {
+      name = path.basename(name);
+      if (!/^\d{4}-\d{2}-\d{2}-run-\d+\.log$/.test(name)) {
+        console.error("Invalid log filename format.");
+        process.exit(1);
+      }
+    }
+
+    const logFile = path.join(runsDir, name);
+    if (!verifyLog(logFile)) {
+      console.error("Log verification failed!");
       process.exit(1);
     }
-    logFile = path.join(runsDir, files[0].name);
-  } else {
-    const resolvedPath = path.resolve(logFile);
-    const relativePath = path.relative(runsDir, resolvedPath);
-    
-    if (relativePath.startsWith("..") || path.isAbsolute(relativePath) || relativePath === "") {
-        console.error("Access denied: File must be inside the runs/ directory.");
-        process.exit(1);
-    }
-    logFile = resolvedPath;
-  }
-
-  if (!verifyLog(logFile)) {
-    console.error("Log verification failed!");
-    process.exit(1);
-  }
 }
