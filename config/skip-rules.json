@@ -1,0 +1,3 @@
+{
+  "typescript:S2699": "false positive: tests use vitest assert, which the rule does not recognise; needs a human to mark it in SonarQube"
+}

@@ -33,9 +33,10 @@ describe('SonarQubeClient', () => {
     expect(status2.status).toBe('OK');
   });
 
-  it('should return TIMEOUT if never final', async () => {
+  it('should timeout after limit', async () => {
     mockFetch.mockResolvedValue({ ok: true, json: async () => ({ projectStatus: { status: 'NONE' } }) });
-    const result = await client.pollQualityGate('pr1', 100, 10);
+    const result = await client.pollQualityGate('pr1', 50, 10);
     expect(result).toBe('TIMEOUT');
+    expect(mockFetch).toHaveBeenCalledTimes(5); // Roughly 50ms / 10ms
   });
 });

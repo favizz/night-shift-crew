@@ -1,5 +1,6 @@
 import { Config } from "./config.js";
 import { Logger } from "./logger.js";
+import fs from "fs";
 
 export interface SonarIssue {
   key: string;
@@ -44,9 +45,9 @@ export class SonarQubeClient {
     const key = projectKey || this.config.sonarProjectKey;
     const url = `${this.config.sonarHostUrl}/api/issues/search?componentKeys=${encodeURIComponent(
       key
-    )}&types=CODE_SMELL&statuses=OPEN`;
+    )}&types=CODE_SMELL,BUG&statuses=OPEN`;
 
-    this.logger.infoLegacy(`Fetching open code smells for project ${key}...`);
+    this.logger.infoLegacy(`Fetching open code smells and bugs for project ${key}...`);
 
     try {
       const response = await fetch(url, {
@@ -55,15 +56,25 @@ export class SonarQubeClient {
 
       if (!response.ok) {
         this.logger.warnLegacy(
-          `SonarQube API returned status ${response.status}. Returning simulated/mock issues if in mock mode.`
+          `SonarQube API returned status ${response.status}.`
         );
         return [];
       }
 
       const data = (await response.json()) as { issues?: SonarIssue[] };
       const issues = data.issues || [];
-      this.logger.infoLegacy(`Retrieved ${issues.length} code smell issues from SonarQube.`);
-      return issues;
+      
+      const skippedRules = JSON.parse(fs.readFileSync("./config/skip-rules.json", "utf-8"));
+      const filteredIssues = issues.filter(issue => {
+        if (skippedRules[issue.rule]) {
+          this.logger.infoLegacy(`skipped_rule: ${issue.rule} - ${skippedRules[issue.rule]}`);
+          return false;
+        }
+        return true;
+      });
+
+      this.logger.infoLegacy(`Retrieved ${issues.length} total, filtered to ${filteredIssues.length} issues.`);
+      return filteredIssues;
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       this.logger.errorLegacy(`Failed to fetch code smells from SonarQube API: ${msg}`);
@@ -88,8 +99,8 @@ export class SonarQubeClient {
 
   public async pollQualityGate(
     pullRequestKey: string,
-    timeoutMs: number = 20 * 60 * 1000,
-    pollIntervalMs: number = 30 * 1000
+    timeoutMs: number = 10 * 60 * 1000,
+    pollIntervalMs: number = 5000
   ): Promise<"OK" | "ERROR" | "TIMEOUT"> {
     const startTime = Date.now();
     while (Date.now() - startTime < timeoutMs) {

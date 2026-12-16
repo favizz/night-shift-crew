@@ -190,8 +190,8 @@ export class FixerAgent {
           this.checkpointManager.save(state);
           this.logger.infoLegacy(`gate_timeout: PR #${prNumber} quality gate timed out`);
           return false;
-        } else { // UNKNOWN/NONE
-           // Poll again
+        } else {
+           await new Promise((resolve) => setTimeout(resolve, 5000));
            return await this.processNextIssue(state);
         }
       }
@@ -201,6 +201,15 @@ export class FixerAgent {
       // 7. Stage: Merge Pull Request
       if (state.currentStage === "quality_gate_passed") {
         const prNumber = state.currentPr?.number;
+        
+        // Wait for potential delayed update
+        const pollResult = await this.sonarClient.pollQualityGate(prNumber ? String(prNumber) : "", 10 * 60 * 1000, 5000);
+        if (pollResult === "OK") {
+             this.logger.infoLegacy("verified_resolved");
+        } else {
+             this.logger.infoLegacy("not_resolved");
+        }
+
         const mergeMode = process.env.MERGE_MODE ?? "auto-safe";
         
         this.logger.infoLegacy(`Fixer Agent: Merging PR #${prNumber} (mode=${mergeMode})...`);
