@@ -54,8 +54,15 @@ export class PlannerAgent {
       (issue) => !completedSet.has(issue.key) && !failedSet.has(issue.key)
     );
 
-    // Prioritize by severity
+    // Prioritize: non-test files first (by severity), then test files (by severity)
     filteredIssues.sort((a, b) => {
+      const isATest = a.component.startsWith("tests/");
+      const isBTest = b.component.startsWith("tests/");
+
+      if (isATest !== isBTest) {
+        return isATest ? 1 : -1;
+      }
+
       const weightA = SEVERITY_WEIGHTS[a.severity.toUpperCase()] ?? 0;
       const weightB = SEVERITY_WEIGHTS[b.severity.toUpperCase()] ?? 0;
       return weightB - weightA;

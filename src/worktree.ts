@@ -117,12 +117,12 @@ export class GitWorktreeManager {
 
   public async runTirionFix(worktreePath: string, issue: SonarIssue): Promise<boolean> {
     const task = [
-      `Fix SonarQube code smell: ${issue.key}`,
+      `Fix only this one SonarQube issue at ${this.issueFilePath(issue)}:${issue.line}.`,
+      `Edit only lines near line ${issue.line} (within 10 lines).`,
+      `Do not reformat, rename, or touch any other code. Make the smallest possible change.`,
       `- Rule: ${issue.rule}`,
-      `- File: ${this.issueFilePath(issue)}`,
-      issue.line ? `- Line: ${issue.line}` : "",
       `- Description: ${issue.message}`,
-      `Change as little as possible, only in that file. Do not change other files. To check your change, run only: CI=true ${this.config.testCommand} ${this.issueFilePath(issue)}. Never run a command in watch mode.`,
+      `To check your change, run only: CI=true ${this.config.testCommand} ${this.issueFilePath(issue)}. Never run a command in watch mode.`,
       `When done, stop.`
     ]
       .filter(Boolean)
@@ -147,7 +147,8 @@ export class GitWorktreeManager {
       timeoutMs: 900000
     });
 
-    const result = await new CommandSubagentRunner().run({
+    const runner = new CommandSubagentRunner();
+    const result = await runner.run({
       task,
       profile,
       sandbox: new LocalSandbox({ mode: "local", root: worktreePath, inheritEnv: false }),
@@ -155,15 +156,36 @@ export class GitWorktreeManager {
       parent: { agentId: "fixer" }
     });
 
-    const success = result.status === "succeeded";
-    if (success) {
-      this.logger.infoLegacy(`Tirion fixer completed successfully for issue ${issue.key}.`);
-      this.logger.debugLegacy(`Trace: ${JSON.stringify(trace.events)}`);
-    } else {
+    if (result.status !== "succeeded") {
       this.logger.warnLegacy(`Tirion fixer failed for issue ${issue.key}. Status: ${result.status}`);
+      return false;
     }
 
-    return success;
+    const diffResult = await this.runner("git", ["diff", "--numstat"], worktreePath);
+    const lines = diffResult.stdout.trim().split("\n");
+    let added = 0;
+    let removed = 0;
+    let filesChanged = lines.length;
+
+    for (const line of lines) {
+      const parts = line.split("\t");
+      if (parts.length >= 2) {
+        added += parseInt(parts[0], 10) || 0;
+        removed += parseInt(parts[1], 10) || 0;
+      }
+    }
+
+    const MAX_DIFF_LINES = 20;
+    if (added + removed > MAX_DIFF_LINES || filesChanged > 1) {
+      this.logger.warnLegacy(`Fix too large: ${added + removed} lines changed in ${filesChanged} files. Reverting.`);
+      await this.runner("git", ["checkout", "--", "."], worktreePath);
+      await this.runner("git", ["clean", "-fd", "-e", "node_modules"], worktreePath);
+      return false;
+    }
+
+    this.logger.infoLegacy(`Tirion fixer completed successfully for issue ${issue.key}.`);
+    this.logger.debugLegacy(`Trace: ${JSON.stringify(trace.events)}`);
+    return true;
   }
 
   public async runTests(worktreePath: string): Promise<boolean> {
