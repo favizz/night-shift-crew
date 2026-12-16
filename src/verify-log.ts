@@ -18,7 +18,8 @@ export function verifyLog(logFilePath: string): boolean {
     const { hash: currentHash, ...content } = parts;
     
     // Deterministic stringify
-    const lineWithoutHash = JSON.stringify(content, Object.keys(content).sort());
+    const sortedKeys = Object.keys(content).sort((a, b) => a.localeCompare(b));
+    const lineWithoutHash = JSON.stringify(content, sortedKeys);
     
     const expectedHash = calculateHash(prevHash, lineWithoutHash);
     if (currentHash !== expectedHash) {
