@@ -2,9 +2,12 @@ import { execFile } from "child_process";
 import fs from "fs";
 import path from "path";
 import { promisify } from "util";
+import { CommandSubagentRunner, createShellSubagentProfile, LocalSandbox, InMemoryTraceSink } from "@future-agi/omega-core";
 import { Config, redactSecrets } from "./config.js";
 import { Logger } from "./logger.js";
 import { SonarIssue } from "./sonarqube.js";
+
+// ... (other imports)
 
 const execFileAsync = promisify(execFile);
 
@@ -101,43 +104,51 @@ export class GitWorktreeManager {
   }
 
   public async runTirionFix(worktreePath: string, issue: SonarIssue): Promise<boolean> {
-    const prompt = [
-      `You are an automated code quality fixer.`,
-      `Fix the following SonarQube code smell:`,
-      `- Issue Key: ${issue.key}`,
+    const task = [
+      `Fix SonarQube code smell: ${issue.key}`,
       `- Rule: ${issue.rule}`,
       `- File: ${issue.component}`,
       issue.line ? `- Line: ${issue.line}` : "",
       `- Description: ${issue.message}`,
-      `Apply only the minimal, correct fix required to resolve the code smell. Ensure code builds and tests pass.`,
     ]
       .filter(Boolean)
       .join("\n");
 
-    this.logger.info(`Invoking Tirion CLI on worktree ${worktreePath} for issue ${issue.key}...`);
+    this.logger.info(`Invoking Omega subagent Tirion fixer on worktree ${worktreePath} for issue ${issue.key}...`);
 
-    // Secrets must only be in env, never in args or logs
-    const env: NodeJS.ProcessEnv = {
-      GEMINI_API_KEY: this.config.geminiApiKey,
-      SONAR_TOKEN: this.config.sonarToken,
-      GITHUB_TOKEN: this.config.githubToken,
-    };
+    const trace = new InMemoryTraceSink();
+    const profile = createShellSubagentProfile({
+      id: "tirion",
+      name: "Tirion fixer",
+      command: process.env.TIRION_BIN ?? `${process.env.HOME}/.local/bin/tirion`,
+      args: ["--prompt", "-", "--format", "result-json", "--timeout", "600", "--access", "workspace", "-C", worktreePath],
+      env: {
+        HOME: process.env.HOME || "",
+        PATH: process.env.PATH || "",
+        TIRION_BUILD_PROVIDER_PROFILE: process.env.TIRION_BUILD_PROVIDER_PROFILE || "",
+        TIRION_BUILD_BASE_MODEL: process.env.TIRION_BUILD_BASE_MODEL || "",
+        SONAR_TOKEN: this.config.sonarToken,
+      },
+      timeoutMs: 900000
+    });
 
-    const result = await this.runner(
-      "tirion",
-      ["--prompt", prompt, "--timeout", "300"],
-      worktreePath,
-      env
-    );
+    const result = await new CommandSubagentRunner().run({
+      task,
+      profile,
+      sandbox: new LocalSandbox({ mode: "local", root: worktreePath, inheritEnv: false }),
+      trace,
+      parent: { agentId: "fixer" }
+    });
 
-    const safeStderr = redactSecrets(result.stderr, this.config);
-    if (result.exitCode !== 0) {
-      this.logger.warn(`Tirion CLI exited with code ${result.exitCode}: ${safeStderr}`);
+    const success = result.status === "succeeded";
+    if (success) {
+      this.logger.info(`Tirion fixer completed successfully for issue ${issue.key}.`);
+      this.logger.debug(`Trace: ${JSON.stringify(trace.events)}`);
     } else {
-      this.logger.info(`Tirion CLI completed successfully for issue ${issue.key}.`);
+      this.logger.warn(`Tirion fixer failed for issue ${issue.key}. Status: ${result.status}`);
     }
 
-    return result.exitCode === 0;
+    return success;
   }
 
   public async runTests(worktreePath: string): Promise<boolean> {

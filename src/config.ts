@@ -18,7 +18,10 @@ export function loadConfig(overrideEnv?: Record<string, string>): Config {
   const sonarToken = env.SONAR_TOKEN || "";
   const githubToken = env.GITHUB_TOKEN || "";
   const sonarHostUrl = env.SONAR_HOST_URL || "https://sonarcloud.io";
-  const sonarProjectKey = env.SONAR_PROJECT_KEY || "omega-project";
+  const sonarProjectKey = env.SONAR_PROJECT_KEY;
+  if (!sonarProjectKey) {
+    throw new Error("SONAR_PROJECT_KEY is required but was not provided in the environment.");
+  }
   const repoFullName = env.REPO_FULL_NAME || "owner/repo";
   const targetRepoPath = env.TARGET_REPO_PATH || process.cwd();
   const runsDir = env.RUNS_DIR || path.join(process.cwd(), "runs");

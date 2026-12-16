@@ -9,8 +9,8 @@ node_modules/
 dist/
 
 # Workflow runtime output and logs
-runs/
 .worktrees/
+state/
 checkpoint.json
 checkpoint.json.tmp
 checkpoints.jsonl

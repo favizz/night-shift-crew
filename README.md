@@ -10,7 +10,7 @@ This project provides an automated Omega agent team to plan and fix SonarQube co
    ```
 
 2. **Configure environment:**
-   Copy `.env.example` to `.env` and fill in your credentials.
+   Copy `.env.example` to `.env` and fill in your credentials. `SONAR_PROJECT_KEY` is required.
    ```bash
    cp .env.example .env
    ```

@@ -21,6 +21,7 @@ describe("Config and Secret Redaction", () => {
       GEMINI_API_KEY: "secret-gemini-12345",
       SONAR_TOKEN: "sonar_token_xyz987",
       GITHUB_TOKEN: "ghp_abcdef1234567890",
+      SONAR_PROJECT_KEY: "my-project"
     });
 
     const rawMessage =
