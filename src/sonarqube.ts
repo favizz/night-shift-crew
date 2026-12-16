@@ -146,18 +146,25 @@ export class SonarQubeClient {
   ): Promise<"OK" | "ERROR" | "TIMEOUT"> {
     const startTime = Date.now();
     while (Date.now() - startTime < timeoutMs) {
+      if (expectedSha) {
+        const prs = await this.listPullRequests();
+        const pr = prs.find((p) => String(p.key) === pullRequestKey);
+        if (!pr || pr.commit.sha !== expectedSha) {
+          this.logger.infoLegacy(
+            `Waiting for PR #${pullRequestKey} to update to commit ${expectedSha} (current: ${
+              pr ? pr.commit.sha : "unknown"
+            })...`
+          );
+          await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
+          continue;
+        }
+      }
+
       const status = await this.getQualityGateStatus(undefined, pullRequestKey);
-      
+
       if (status.status === "OK") return "OK";
       if (status.status === "ERROR") return "ERROR";
-      
-      const prs = await this.listPullRequests();
-      const pr = prs.find(p => String(p.key) === pullRequestKey);
-      
-      if (expectedSha && pr && pr.commit.sha !== expectedSha) {
-        this.logger.infoLegacy(`Waiting for PR #${pullRequestKey} to update to commit ${expectedSha} (current: ${pr.commit.sha})...`);
-      }
-      
+
       await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
     }
     return "TIMEOUT";

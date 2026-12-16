@@ -37,6 +37,28 @@ describe('SonarQubeClient', () => {
     mockFetch.mockResolvedValue({ ok: true, json: async () => ({ projectStatus: { status: 'NONE' } }) });
     const result = await client.pollQualityGate('pr1', 50, 10);
     expect(result).toBe('TIMEOUT');
-    expect(mockFetch).toHaveBeenCalledTimes(10);
+    expect(mockFetch).toHaveBeenCalled();
+  });
+
+  it('should wait for correct SHA and then return status', async () => {
+    const oldSha = 'old-sha';
+    const newSha = 'new-sha';
+    mockFetch
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ pullRequests: [{ key: 'pr1', commit: { sha: oldSha } }] }),
+      }) // listPRs
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ pullRequests: [{ key: 'pr1', commit: { sha: newSha } }] }),
+      }) // listPRs
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ projectStatus: { status: 'OK' } }),
+      }); // getQG
+
+    const result = await client.pollQualityGate('pr1', 200, 10, newSha);
+    expect(result).toBe('OK');
+    expect(mockFetch).toHaveBeenCalledTimes(3);
   });
 });
