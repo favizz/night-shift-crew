@@ -9,6 +9,7 @@ export interface Config {
   repoFullName: string;
   targetRepoPath: string;
   runsDir: string;
+  stateDir: string;
   gateTimeoutMs: number;
   gatePollMs: number;
   baseBranch: string;
@@ -29,6 +30,7 @@ export function loadConfig(overrideEnv?: Record<string, string>): Config {
   const repoFullName = env.REPO_FULL_NAME || "owner/repo";
   const targetRepoPath = env.TARGET_REPO_PATH || process.cwd();
   const runsDir = env.RUNS_DIR || path.join(process.cwd(), "runs");
+  const stateDir = env.STATE_DIR || path.join(process.cwd(), "state");
   const gateTimeoutMs = parseInt(env.GATE_TIMEOUT_MS || "1200000", 10);
   const gatePollMs = parseInt(env.GATE_POLL_MS || "30000", 10);
   const baseBranch = env.BASE_BRANCH || "main";
@@ -43,6 +45,7 @@ export function loadConfig(overrideEnv?: Record<string, string>): Config {
     repoFullName,
     targetRepoPath,
     runsDir,
+    stateDir,
     gateTimeoutMs,
     gatePollMs,
     baseBranch,

@@ -118,6 +118,8 @@ export class GitWorktreeManager {
       `- File: ${issue.component}`,
       issue.line ? `- Line: ${issue.line}` : "",
       `- Description: ${issue.message}`,
+      `Change as little as possible, only in that file. Do not change other files. To check your change, run only: CI=true ${this.config.testCommand} ${issue.component}. Never run a command in watch mode.`,
+      `When done, stop.`
     ]
       .filter(Boolean)
       .join("\n");
@@ -136,6 +138,7 @@ export class GitWorktreeManager {
         TIRION_BUILD_PROVIDER_PROFILE: process.env.TIRION_BUILD_PROVIDER_PROFILE || "",
         TIRION_BUILD_BASE_MODEL: process.env.TIRION_BUILD_BASE_MODEL || "",
         SONAR_TOKEN: this.config.sonarToken,
+        CI: "true",
       },
       timeoutMs: 900000
     });
@@ -185,7 +188,7 @@ export class GitWorktreeManager {
   ): Promise<boolean> {
     this.logger.infoLegacy(`Committing changes in ${worktreePath}...`);
 
-    await this.runner("git", ["add", "."], worktreePath);
+    await this.runner("git", ["add", "-A", "--", ".", ":!node_modules"], worktreePath);
 
     const commitRes = await this.runner(
       "git",

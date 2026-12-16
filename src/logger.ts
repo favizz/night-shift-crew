@@ -16,25 +16,35 @@ export class Logger {
     }
 
     const today = new Date().toISOString().split("T")[0];
+    const now = new Date();
+    const tzOffset = now.getTimezoneOffset() * 60000;
+    const localISOTime = new Date(now.getTime() - tzOffset).toISOString().slice(0, 19);
+    
+    const fileDate = localISOTime.split("T")[0];
     const existingRuns = fs.readdirSync(config.runsDir)
-      .filter(f => f.startsWith(`${today}-run-`))
+      .filter(f => f.startsWith(`${fileDate}-run-`))
       .map(f => parseInt(f.split("-run-")[1].split(".")[0], 10))
       .sort((a, b) => b - a);
     
     const n = (existingRuns[0] || 0) + 1;
-    this.logFilePath = path.join(config.runsDir, `${today}-run-${n}.log`);
+    this.logFilePath = path.join(config.runsDir, `${fileDate}-run-${n}.log`);
   }
 
-  public log(agent: string, task: string, step: string, result: unknown, durationMs: number, model: string): void {
-    const ts = new Date().toISOString();
+  public log(agent: string, task: string, step: string, result: unknown, durationMs: number = 0, model: string = "unknown"): void {
+    const now = new Date();
+    const tzOffset = now.getTimezoneOffset() * 60000;
+    const ts = new Date(now.getTime() - tzOffset).toISOString().replace("Z", "") + 
+      (now.getTimezoneOffset() <= 0 ? "+" : "-") + 
+      Math.abs(Math.floor(now.getTimezoneOffset() / 60)).toString().padStart(2, '0') + ":00";
+    
     const content = {
-      ts,
       agent,
       task,
       step,
       result,
       durationMs,
       model,
+      ts,
       prevHash: this.lastHash,
     };
 
@@ -49,24 +59,24 @@ export class Logger {
   }
 
   public info(task: string, step: string, result: unknown, durationMs: number = 0, model: string = "unknown"): void {
-    this.log("agent-orchestrator", task, step, result, durationMs, model);
+    this.log("fixer", task, step, result, durationMs, model);
   }
 
   public warn(task: string, step: string, result: unknown, durationMs: number = 0, model: string = "unknown"): void {
-    this.log("agent-orchestrator", task, step, result, durationMs, model);
+    this.log("fixer", task, step, result, durationMs, model);
   }
 
   public error(task: string, step: string, result: unknown, durationMs: number = 0, model: string = "unknown"): void {
-    this.log("agent-orchestrator", task, step, result, durationMs, model);
+    this.log("fixer", task, step, result, durationMs, model);
   }
 
   public debug(task: string, step: string, result: unknown, durationMs: number = 0, model: string = "unknown"): void {
-    this.log("agent-orchestrator", task, step, result, durationMs, model);
+    this.log("fixer", task, step, result, durationMs, model);
   }
 
-  public infoLegacy(message: string): void { this.log("agent-orchestrator", "legacy", "legacy", message, 0, "unknown"); }
-  public warnLegacy(message: string): void { this.log("agent-orchestrator", "legacy", "legacy", message, 0, "unknown"); }
-  public errorLegacy(message: string): void { this.log("agent-orchestrator", "legacy", "legacy", message, 0, "unknown"); }
-  public debugLegacy(message: string): void { this.log("agent-orchestrator", "legacy", "legacy", message, 0, "unknown"); }
+  public infoLegacy(message: string): void { this.log("agent-orchestrator", "-", "legacy", message, 0, "unknown"); }
+  public warnLegacy(message: string): void { this.log("agent-orchestrator", "-", "legacy", message, 0, "unknown"); }
+  public errorLegacy(message: string): void { this.log("agent-orchestrator", "-", "legacy", message, 0, "unknown"); }
+  public debugLegacy(message: string): void { this.log("agent-orchestrator", "-", "legacy", message, 0, "unknown"); }
 }
 

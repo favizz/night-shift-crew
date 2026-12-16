@@ -50,18 +50,16 @@ export class FixerAgent {
     options?: FixerOptions
   ): Promise<WorkflowCheckpointState> {
     const maxIssues = options?.maxIssuesToFix ?? Infinity;
-    let fixedInThisRun = 0;
+    let attemptedIssues = 0;
 
     this.logger.infoLegacy("Fixer Agent: Starting processing queue of code smells...");
 
     while (
       (currentState.currentIssue || currentState.queue.length > 0) &&
-      fixedInThisRun < maxIssues
+      attemptedIssues < maxIssues
     ) {
       const success = await this.processNextIssue(currentState);
-      if (success) {
-        fixedInThisRun++;
-      }
+      attemptedIssues++;
     }
 
     if (currentState.queue.length === 0 && !currentState.currentIssue) {

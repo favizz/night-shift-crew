@@ -42,9 +42,6 @@ export class CheckpointManager {
 
   constructor(baseDir: string, logger?: Logger) {
     this.baseDir = baseDir;
-    if (!fs.existsSync(baseDir)) {
-      fs.mkdirSync(baseDir, { recursive: true });
-    }
     this.checkpointFile = path.join(baseDir, "checkpoint.json");
     this.checkpointTempFile = path.join(baseDir, "checkpoint.json.tmp");
     this.historyFile = path.join(baseDir, "checkpoints.jsonl");
