@@ -116,13 +116,14 @@ export class GitWorktreeManager {
     return worktreePath;
   }
 
-  public async runTirionFix(worktreePath: string, issue: SonarIssue): Promise<boolean> {
+  public async runTirionFix(worktreePath: string, issue: SonarIssue, extraTask?: string): Promise<boolean> {
     const task = [
       `Fix only this one SonarQube issue at ${this.issueFilePath(issue)}:${issue.line}.`,
       `Edit only lines near line ${issue.line} (within 10 lines).`,
       `Do not reformat, rename, or touch any other code. Make the smallest possible change.`,
       `- Rule: ${issue.rule}`,
       `- Description: ${issue.message}`,
+      extraTask || "",
       `To check your change, run only: CI=true ${this.config.testCommand} ${this.issueFilePath(issue)}. Never run a command in watch mode.`,
       `When done, stop.`
     ]

@@ -97,6 +97,42 @@ export class SonarQubeClient {
     }
   }
 
+  public async getPullRequestFindings(pullRequestKey: string): Promise<string> {
+    const issues = await this.getIssues(this.config.sonarProjectKey, pullRequestKey);
+    const qg = await this.getQualityGateStatus(this.config.sonarProjectKey, pullRequestKey);
+    
+    let report = "Failed conditions:\n";
+    if (qg.conditions) {
+        report += qg.conditions.filter(c => c.status !== "OK").map(c => `- ${c.metric}: ${c.status} (actual: ${c.actualValue})`).join("\n");
+    } else {
+        report += "None available";
+    }
+    
+    report += "\n\nUnresolved issues:\n";
+    report += issues.map((i: SonarIssue) => `- ${i.message} (${i.rule})`).join("\n");
+    
+    return report;
+  }
+
+  public async waitIssueResolved(issueKey: string, branch: string, timeoutMs: number, pollIntervalMs: number): Promise<boolean> {
+    const startTime = Date.now();
+    while (Date.now() - startTime < timeoutMs) {
+      const url = `${this.config.sonarHostUrl}/api/issues/search?issues=${issueKey}&branch=${encodeURIComponent(branch)}`;
+      try {
+        const response = await fetch(url, { headers: this.getAuthHeaders() });
+        if (response.ok) {
+           const data = (await response.json()) as { issues: Array<{ status: string }> };
+           if (data.issues && data.issues[0]) {
+               const status = data.issues[0].status;
+               if (status === "CLOSED" || status === "RESOLVED") return true;
+           }
+        }
+      } catch {}
+      await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
+    }
+    return false;
+  }
+
   public async pollQualityGate(
     pullRequestKey: string,
     timeoutMs: number = 10 * 60 * 1000,

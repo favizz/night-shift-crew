@@ -155,65 +155,63 @@ export class FixerAgent {
 
       // 6. Stage: Check SonarQube Quality Gate on Pull Request
       if (state.currentStage === "pr_opened") {
-        const prNumber = state.currentPr?.number;
-        const qgStatus = await this.sonarClient.getQualityGateStatus(this.config.sonarProjectKey, prNumber ? String(prNumber) : "");
+        let gateLoop = true;
+        while (gateLoop) {
+          gateLoop = false;
+          const prNumber = state.currentPr?.number;
+          const t0 = Date.now();
+          const qgStatus = await this.sonarClient.pollQualityGate(
+            String(prNumber),
+            this.config.gateTimeoutMs ?? 1200000,
+            this.config.gatePollMs ?? 30000
+          );
 
-        if (qgStatus.status === "OK") {
-          state.currentStage = "quality_gate_passed";
-          this.logger.infoLegacy(`gate_ok: PR #${prNumber} quality gate passed`);
-          this.checkpointManager.save(state);
-        } else if (qgStatus.status === "ERROR") {
-          if (state.gateRetries < 1) {
-            state.gateRetries++;
-            
-            // ... (b) run Tirion again
-            const tirionSuccess = await this.worktreeManager.runTirionFix(worktreePath!, issue);
-            if (!tirionSuccess) throw new Error("Second Tirion pass failed");
-            
-            // (c) run tests, commit and push
-            if (!(await this.worktreeManager.runTests(worktreePath!))) throw new Error("Tests failed on retry");
-            await this.worktreeManager.commitAndPush(worktreePath!, branchName, `fix(sonarqube): resolve issues from quality gate failure`);
-            
+          this.logger.infoLegacy(`gate_${qgStatus.toLowerCase()}: PR #${prNumber} durationMs=${Date.now() - t0}`);
+
+          if (qgStatus === "OK") {
+            state.currentStage = "quality_gate_passed";
             this.checkpointManager.save(state);
-            return await this.processNextIssue(state); 
-          } else {
-            await this.githubClient.closePullRequest(prNumber!);
+          } else if (qgStatus === "TIMEOUT") {
             await this.githubClient.addLabel(prNumber!, "needs-human");
-            state.currentStage = "skipped:gate_failed";
+            state.currentStage = "skipped:gate_timeout";
             this.checkpointManager.save(state);
-            this.logger.infoLegacy(`gate_failed: PR #${prNumber} failed QG after retry`);
             return false;
+          } else if (qgStatus === "ERROR") {
+            if (state.gateRetries >= 1) {
+              await this.githubClient.closePullRequest(prNumber!);
+              await this.githubClient.addLabel(prNumber!, "needs-human");
+              state.currentStage = "skipped:gate_failed";
+              this.checkpointManager.save(state);
+              return false;
+            } else {
+              state.gateRetries++;
+              this.checkpointManager.save(state);
+              
+              const findings = await this.sonarClient.getPullRequestFindings(String(prNumber));
+              const tirionSuccess = await this.worktreeManager.runTirionFix(
+                worktreePath!, 
+                issue, 
+                "The SonarQube quality gate failed on your previous change:\n" + findings
+              );
+              
+              if (!tirionSuccess) throw new Error("Fixer pass after QG failure failed");
+              if (!(await this.worktreeManager.runTests(worktreePath!))) throw new Error("Tests failed on retry");
+              await this.worktreeManager.commitAndPush(worktreePath!, branchName, `fix(sonarqube): resolve issues from quality gate failure`);
+              
+              gateLoop = true;
+            }
           }
-        } else if (qgStatus.status === "TIMEOUT") {
-          await this.githubClient.addLabel(prNumber!, "needs-human");
-          state.currentStage = "skipped:gate_timeout";
-          this.checkpointManager.save(state);
-          this.logger.infoLegacy(`gate_timeout: PR #${prNumber} quality gate timed out`);
-          return false;
-        } else {
-           await new Promise((resolve) => setTimeout(resolve, 5000));
-           return await this.processNextIssue(state);
         }
       }
-      
-      // Fall through to stage 7
 
       // 7. Stage: Merge Pull Request
       if (state.currentStage === "quality_gate_passed") {
         const prNumber = state.currentPr?.number;
-        
-        // Wait for potential delayed update
-        const pollResult = await this.sonarClient.pollQualityGate(prNumber ? String(prNumber) : "", 10 * 60 * 1000, 5000);
-        if (pollResult === "OK") {
-             this.logger.infoLegacy("verified_resolved");
-        } else {
-             this.logger.infoLegacy("not_resolved");
-        }
-
         const mergeMode = process.env.MERGE_MODE ?? "auto-safe";
         
         this.logger.infoLegacy(`Fixer Agent: Merging PR #${prNumber} (mode=${mergeMode})...`);
         
+        let mergeResult = false;
         if (mergeMode === "off") {
             await this.githubClient.addLabel(prNumber!, "needs-approval");
             state.currentStage = "needs_approval";
@@ -223,17 +221,25 @@ export class FixerAgent {
             state.currentStage = "needs_approval";
             this.logger.infoLegacy(`needs_approval: PR #${prNumber} rule ${issue.rule} not in allowlist`);
         } else {
-            const merged = await this.githubClient.mergePullRequest(
+            mergeResult = await this.githubClient.mergePullRequest(
                 prNumber!,
                 `fix(sonarqube): resolve ${issue.key}`
             );
-            if (!merged) {
+            if (!mergeResult) {
                 this.logger.warnLegacy(`merge_failed: Could not automatically merge PR #${prNumber}`);
                 await this.githubClient.addLabel(prNumber!, "needs-human");
                 state.currentStage = "skipped:merge_failed";
             } else {
                 state.currentStage = "pr_merged";
                 this.logger.infoLegacy(`merged: PR #${prNumber} successfully merged`);
+                
+                const resolved = await this.sonarClient.waitIssueResolved(
+                  issue.key, 
+                  this.config.baseBranch, 
+                  600000, 
+                  this.config.gatePollMs ?? 30000
+                );
+                this.logger.infoLegacy(resolved ? "verified_resolved" : "not_resolved");
             }
         }
         this.checkpointManager.save(state);
