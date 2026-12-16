@@ -75,7 +75,7 @@ export class SonarQubeClient {
     pullRequestKey: string,
     timeoutMs: number = 20 * 60 * 1000,
     pollIntervalMs: number = 30 * 1000
-  ): Promise<"OK" | "ERROR"> {
+  ): Promise<"OK" | "ERROR" | "TIMEOUT"> {
     const startTime = Date.now();
     while (Date.now() - startTime < timeoutMs) {
       const status = await this.getQualityGateStatus(undefined, pullRequestKey);
@@ -83,8 +83,13 @@ export class SonarQubeClient {
       if (status.status === "ERROR") return "ERROR";
       await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
     }
-    return "ERROR";
+    return "TIMEOUT";
   }
+
+  public async getQualityGateStatus(
+    projectKey?: string,
+    pullRequestKey?: string
+  ): Promise<{ status: "OK" | "WARN" | "ERROR" | "NONE" | "UNKNOWN"; conditions?: unknown[] }> {
     const key = projectKey || this.config.sonarProjectKey;
     let url = `${this.config.sonarHostUrl}/api/qualitygates/project_status?projectKey=${encodeURIComponent(
       key
@@ -104,19 +109,20 @@ export class SonarQubeClient {
 
       if (!response.ok) {
         this.logger.warnLegacy(`SonarQube QG check returned status ${response.status}`);
-        return { status: "OK" }; // Default pass in fallback/dev mode
+        return { status: "UNKNOWN" };
       }
 
       const data = (await response.json()) as {
-        projectStatus?: { status: "OK" | "WARN" | "ERROR" };
+        projectStatus?: { status: "OK" | "WARN" | "ERROR" | "NONE"; conditions?: unknown[] };
       };
-      const qgStatus = data.projectStatus?.status || "OK";
+      const qgStatus = data.projectStatus?.status || "UNKNOWN";
+      const conditions = data.projectStatus?.conditions;
       this.logger.infoLegacy(`SonarQube Quality Gate status result: ${qgStatus}`);
-      return { status: qgStatus };
+      return { status: qgStatus, conditions };
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       this.logger.errorLegacy(`Failed to check Quality Gate status: ${msg}`);
-      return { status: "OK" };
+      return { status: "UNKNOWN" };
     }
   }
 }
