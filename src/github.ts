@@ -28,6 +28,55 @@ export class GitHubClient {
     return headers;
   }
 
+  public async findOrCreatePullRequest(params: {
+    title: string;
+    head: string;
+    base: string;
+    body: string;
+  }): Promise<PullRequestResult> {
+    const { repoFullName } = this.config;
+    // Find existing PR
+    const url = `https://api.github.com/repos/${repoFullName}/pulls?head=${encodeURIComponent(
+      params.head
+    )}&state=open`;
+
+    const response = await fetch(url, {
+      headers: this.getAuthHeaders(),
+    });
+
+    if (response.ok) {
+      const prs = (await response.json()) as Array<{ number: number; html_url: string }>;
+      if (prs.length > 0) {
+        this.logger.infoLegacy(`Found existing PR: #${prs[0].number}`);
+        return { number: prs[0].number, url: prs[0].html_url };
+      }
+    }
+
+    return await this.createPullRequest(params);
+  }
+
+  public async closePullRequest(pullNumber: number): Promise<void> {
+    const { repoFullName } = this.config;
+    const url = `https://api.github.com/repos/${repoFullName}/pulls/${pullNumber}`;
+    await fetch(url, {
+      method: "PATCH",
+      headers: this.getAuthHeaders(),
+      body: JSON.stringify({ state: "closed" }),
+    });
+    this.logger.infoLegacy(`Closed PR #${pullNumber}`);
+  }
+
+  public async addLabel(pullNumber: number, label: string): Promise<void> {
+    const { repoFullName } = this.config;
+    const url = `https://api.github.com/repos/${repoFullName}/issues/${pullNumber}/labels`;
+    await fetch(url, {
+      method: "POST",
+      headers: this.getAuthHeaders(),
+      body: JSON.stringify({ labels: [label] }),
+    });
+    this.logger.infoLegacy(`Added label '${label}' to PR #${pullNumber}`);
+  }
+
   public async createPullRequest(params: {
     title: string;
     head: string;

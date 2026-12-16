@@ -71,10 +71,20 @@ export class SonarQubeClient {
     }
   }
 
-  public async getQualityGateStatus(
-    projectKey?: string,
-    pullRequestKey?: string
-  ): Promise<SonarQualityGateStatus> {
+  public async pollQualityGate(
+    pullRequestKey: string,
+    timeoutMs: number = 20 * 60 * 1000,
+    pollIntervalMs: number = 30 * 1000
+  ): Promise<"OK" | "ERROR"> {
+    const startTime = Date.now();
+    while (Date.now() - startTime < timeoutMs) {
+      const status = await this.getQualityGateStatus(undefined, pullRequestKey);
+      if (status.status === "OK") return "OK";
+      if (status.status === "ERROR") return "ERROR";
+      await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
+    }
+    return "ERROR";
+  }
     const key = projectKey || this.config.sonarProjectKey;
     let url = `${this.config.sonarHostUrl}/api/qualitygates/project_status?projectKey=${encodeURIComponent(
       key
