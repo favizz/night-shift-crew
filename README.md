@@ -26,6 +26,8 @@ This project provides an automated Omega agent team to plan and fix SonarQube co
    npm start
    ```
 
+   You can override the test command using the `TEST_COMMAND` environment variable (default: `npm test`).
+
    Use `--max-issues N` to limit the number of issues processed in one run.
    Use `--reset` to clear the current checkpoint and start fresh.
 

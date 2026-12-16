@@ -100,6 +100,14 @@ export class GitWorktreeManager {
       }
     }
 
+    const targetNodeModules = path.join(this.config.targetRepoPath, "node_modules");
+    const worktreeNodeModules = path.join(worktreePath, "node_modules");
+
+    if (fs.existsSync(targetNodeModules) && !fs.existsSync(worktreeNodeModules)) {
+      this.logger.infoLegacy(`Symlinking node_modules from target repo to worktree...`);
+      fs.symlinkSync(targetNodeModules, worktreeNodeModules, "dir");
+    }
+
     return worktreePath;
   }
 
@@ -154,7 +162,11 @@ export class GitWorktreeManager {
   public async runTests(worktreePath: string): Promise<boolean> {
     this.logger.infoLegacy(`Running tests in worktree ${worktreePath}...`);
 
-    const result = await this.runner("npm", ["test"], worktreePath);
+    const parts = this.config.testCommand.split(" ");
+    const cmd = parts[0];
+    const args = parts.slice(1);
+
+    const result = await this.runner(cmd, args, worktreePath, { ...process.env, CI: "true" });
 
     if (result.exitCode !== 0) {
       const safeErr = redactSecrets(result.stderr || result.stdout, this.config);

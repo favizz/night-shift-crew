@@ -14,6 +14,15 @@ describe("Config and Secret Redaction", () => {
     expect(config.sonarToken).toBe("secret-sonar-token");
     expect(config.githubToken).toBe("secret-gh-token");
     expect(config.sonarProjectKey).toBe("my-project");
+    expect(config.testCommand).toBe("npm test");
+  });
+
+  it("loads custom test command", () => {
+    const config = loadConfig({
+      SONAR_PROJECT_KEY: "my-project",
+      TEST_COMMAND: "yarn test-only",
+    });
+    expect(config.testCommand).toBe("yarn test-only");
   });
 
   it("redacts all secrets from log strings and error messages", () => {
