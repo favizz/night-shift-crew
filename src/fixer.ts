@@ -1,3 +1,4 @@
+import fs from "fs";
 import { Config } from "./config.js";
 import { Logger } from "./logger.js";
 import { SonarQubeClient } from "./sonarqube.js";
@@ -17,6 +18,7 @@ export class FixerAgent {
   private githubClient: GitHubClient;
   private worktreeManager: GitWorktreeManager;
   private checkpointManager: CheckpointManager;
+  private allowlist: string[];
 
   constructor(
     config: Config,
@@ -32,6 +34,15 @@ export class FixerAgent {
     this.githubClient = githubClient;
     this.worktreeManager = worktreeManager;
     this.checkpointManager = checkpointManager;
+    
+    // Load allowlist
+    try {
+        const allowlistPath = "./config/allowlist.json";
+        const content = fs.readFileSync(allowlistPath, "utf-8");
+        this.allowlist = JSON.parse(content).allowlist;
+    } catch {
+        this.allowlist = [];
+    }
   }
 
   public async fixAll(
@@ -142,40 +153,79 @@ export class FixerAgent {
         state.currentStage = "pr_opened";
         this.checkpointManager.save(state);
       }
+      // Added missing fall through here
 
       // 6. Stage: Check SonarQube Quality Gate on Pull Request
       if (state.currentStage === "pr_opened") {
         const prNumber = state.currentPr?.number;
-        const qgStatus = await this.sonarClient.getQualityGateStatus(
-          this.config.sonarProjectKey,
-          prNumber ? String(prNumber) : undefined
+        const qgStatus = await this.sonarClient.pollQualityGate(
+          prNumber ? String(prNumber) : "",
+          this.config.gateTimeoutMs ?? 1200000,
+          this.config.gatePollMs ?? 30000
         );
 
-        if (qgStatus.status !== "OK") {
-          throw new Error(
-            `SonarQube Quality Gate failed for PR #${prNumber} with status ${qgStatus.status}`
-          );
+        if (qgStatus === "OK") {
+          state.currentStage = "quality_gate_passed";
+          this.logger.infoLegacy(`gate_ok: PR #${prNumber} quality gate passed`);
+          this.checkpointManager.save(state);
+        } else if (qgStatus === "ERROR") {
+          if (state.gateRetries < 1) {
+            state.gateRetries++;
+            this.logger.infoLegacy(`gate_error_retry: PR #${prNumber} failed QG, retrying...`);
+            this.checkpointManager.save(state);
+            return await this.processNextIssue(state); 
+          } else {
+            await this.githubClient.closePullRequest(prNumber!);
+            await this.githubClient.addLabel(prNumber!, "needs-human");
+            state.currentStage = "skipped:gate_failed";
+            this.checkpointManager.save(state);
+            this.logger.infoLegacy(`gate_failed: PR #${prNumber} failed QG after retry`);
+            return false;
+          }
+        } else { // TIMEOUT
+          await this.githubClient.addLabel(prNumber!, "needs-human");
+          state.currentStage = "skipped:gate_timeout";
+          this.checkpointManager.save(state);
+          this.logger.infoLegacy(`gate_timeout: PR #${prNumber} quality gate timed out`);
+          return false;
         }
-
-        state.currentStage = "quality_gate_passed";
-        this.checkpointManager.save(state);
       }
+      
+      // Fall through to stage 7
 
       // 7. Stage: Merge Pull Request
       if (state.currentStage === "quality_gate_passed") {
         const prNumber = state.currentPr?.number;
-        if (prNumber) {
-          const merged = await this.githubClient.mergePullRequest(
-            prNumber,
-            `fix(sonarqube): resolve ${issue.key}`
-          );
-          if (!merged) {
-            this.logger.warnLegacy(`Could not automatically merge PR #${prNumber}`);
-          }
+        const mergeMode = process.env.MERGE_MODE ?? "auto-safe";
+        
+        this.logger.infoLegacy(`Fixer Agent: Merging PR #${prNumber} (mode=${mergeMode})...`);
+        
+        if (mergeMode === "off") {
+            await this.githubClient.addLabel(prNumber!, "needs-approval");
+            state.currentStage = "needs_approval";
+            this.logger.infoLegacy(`needs_approval: PR #${prNumber} merge_mode off`);
+        } else if (mergeMode === "auto-safe" && !this.allowlist.includes(issue.rule)) {
+            await this.githubClient.addLabel(prNumber!, "needs-approval");
+            state.currentStage = "needs_approval";
+            this.logger.infoLegacy(`needs_approval: PR #${prNumber} rule ${issue.rule} not in allowlist`);
+        } else {
+            const merged = await this.githubClient.mergePullRequest(
+                prNumber!,
+                `fix(sonarqube): resolve ${issue.key}`
+            );
+            if (!merged) {
+                this.logger.warnLegacy(`merge_failed: Could not automatically merge PR #${prNumber}`);
+                await this.githubClient.addLabel(prNumber!, "needs-human");
+                state.currentStage = "skipped:merge_failed";
+            } else {
+                state.currentStage = "pr_merged";
+                this.logger.infoLegacy(`merged: PR #${prNumber} successfully merged`);
+            }
         }
-        state.currentStage = "pr_merged";
         this.checkpointManager.save(state);
       }
+      
+      // Fall through to stage 7
 
       // 8. Clean up and mark completed
       if (worktreePath) {

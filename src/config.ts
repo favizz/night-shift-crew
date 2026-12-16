@@ -9,6 +9,8 @@ export interface Config {
   repoFullName: string;
   targetRepoPath: string;
   runsDir: string;
+  gateTimeoutMs: number;
+  gatePollMs: number;
 }
 
 export function loadConfig(overrideEnv?: Record<string, string>): Config {
@@ -25,6 +27,8 @@ export function loadConfig(overrideEnv?: Record<string, string>): Config {
   const repoFullName = env.REPO_FULL_NAME || "owner/repo";
   const targetRepoPath = env.TARGET_REPO_PATH || process.cwd();
   const runsDir = env.RUNS_DIR || path.join(process.cwd(), "runs");
+  const gateTimeoutMs = parseInt(env.GATE_TIMEOUT_MS || "1200000", 10);
+  const gatePollMs = parseInt(env.GATE_POLL_MS || "30000", 10);
 
   return {
     geminiApiKey,
@@ -35,6 +39,8 @@ export function loadConfig(overrideEnv?: Record<string, string>): Config {
     repoFullName,
     targetRepoPath,
     runsDir,
+    gateTimeoutMs,
+    gatePollMs,
   };
 }
 

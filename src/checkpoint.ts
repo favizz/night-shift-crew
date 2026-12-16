@@ -11,7 +11,11 @@ export type FixerStage =
   | "pr_opened"
   | "quality_gate_passed"
   | "pr_merged"
-  | "completed";
+  | "completed"
+  | "skipped:gate_failed"
+  | "skipped:gate_timeout"
+  | "skipped:merge_failed"
+  | "needs_approval";
 
 export interface WorkflowCheckpointState {
   workflowRunId: string;
@@ -23,6 +27,7 @@ export interface WorkflowCheckpointState {
   currentWorktreePath?: string;
   currentBranch?: string;
   currentPr?: { number: number; url: string } | null;
+  gateRetries: number;
   completedIssueKeys: string[];
   failedIssueKeys: string[];
   metadata?: Record<string, unknown>;
@@ -100,6 +105,7 @@ export class CheckpointManager {
       currentStage: null,
       completedIssueKeys: [],
       failedIssueKeys: [],
+      gateRetries: 0,
     };
   }
 }

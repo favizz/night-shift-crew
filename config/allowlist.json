@@ -1,0 +1,12 @@
+{
+  "allowlist": [
+    "typescript:S2699",
+    "typescript:S7773",
+    "typescript:S6544",
+    "typescript:S6638",
+    "typescript:S6324",
+    "typescript:S8780",
+    "typescript:S9383",
+    "typescript:S8786"
+  ]
+}
