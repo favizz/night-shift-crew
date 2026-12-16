@@ -145,7 +145,7 @@ export class FixerAgent {
         const prResult = await this.githubClient.createPullRequest({
           title: `fix(sonarqube): ${issue.rule} in ${issue.component}`,
           head: branchName,
-          base: "main",
+          base: this.config.baseBranch,
           body: prBody,
         });
 
@@ -225,9 +225,11 @@ export class FixerAgent {
         this.checkpointManager.save(state);
       }
       
-      // Fall through to stage 7
-
       // 8. Clean up and mark completed
+      if (state.currentStage === "needs_approval" || state.currentStage === "skipped:merge_failed") {
+          return false;
+      }
+      
       if (worktreePath) {
         await this.worktreeManager.removeWorktree(worktreePath, branchName);
       }

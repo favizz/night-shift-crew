@@ -87,7 +87,7 @@ export class GitWorktreeManager {
 
     const result = await this.runner(
       "git",
-      ["worktree", "add", "-b", branchName, worktreePath],
+      ["worktree", "add", "-b", branchName, worktreePath, this.config.baseBranch],
       this.config.targetRepoPath
     );
 
