@@ -33,7 +33,7 @@ export class PlannerAgent {
     currentState: WorkflowCheckpointState,
     mockIssues?: SonarIssue[]
   ): Promise<WorkflowCheckpointState> {
-    this.logger.info("Planner Agent: Starting issue discovery from SonarQube Cloud API...");
+    this.logger.infoLegacy("Planner Agent: Starting issue discovery from SonarQube Cloud API...");
 
     currentState.phase = "planning";
     currentState.lastRunAt = new Date().toISOString();
@@ -61,7 +61,7 @@ export class PlannerAgent {
       return weightB - weightA;
     });
 
-    this.logger.info(
+    this.logger.infoLegacy(
       `Planner Agent: Discovered ${fetchedIssues.length} issues, queued ${filteredIssues.length} unhandled issues.`
     );
 

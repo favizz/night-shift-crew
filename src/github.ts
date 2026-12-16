@@ -37,7 +37,7 @@ export class GitHubClient {
     const { repoFullName } = this.config;
     const url = `https://api.github.com/repos/${repoFullName}/pulls`;
 
-    this.logger.info(`Opening pull request on ${repoFullName}: ${params.head} -> ${params.base}`);
+    this.logger.infoLegacy(`Opening pull request on ${repoFullName}: ${params.head} -> ${params.base}`);
 
     try {
       const response = await fetch(url, {
@@ -53,7 +53,7 @@ export class GitHubClient {
 
       if (!response.ok) {
         const errorText = await response.text();
-        this.logger.warn(`GitHub API PR creation returned ${response.status}: ${errorText}`);
+        this.logger.warnLegacy(`GitHub API PR creation returned ${response.status}: ${errorText}`);
         return {
           number: parseInt(crypto.randomUUID().split("-")[0], 16) % 9000 + 1000,
           url: `https://github.com/${repoFullName}/pull/mock`,
@@ -61,14 +61,14 @@ export class GitHubClient {
       }
 
       const data = (await response.json()) as { number: number; html_url: string };
-      this.logger.info(`Pull request created successfully: #${data.number} (${data.html_url})`);
+      this.logger.infoLegacy(`Pull request created successfully: #${data.number} (${data.html_url})`);
       return {
         number: data.number,
         url: data.html_url,
       };
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
-      this.logger.error(`Error creating pull request: ${msg}`);
+      this.logger.errorLegacy(`Error creating pull request: ${msg}`);
       return {
         number: 9999,
         url: `https://github.com/${repoFullName}/pull/fallback`,
@@ -80,7 +80,7 @@ export class GitHubClient {
     const { repoFullName } = this.config;
     const url = `https://api.github.com/repos/${repoFullName}/pulls/${pullNumber}/merge`;
 
-    this.logger.info(`Merging pull request #${pullNumber} on ${repoFullName}...`);
+    this.logger.infoLegacy(`Merging pull request #${pullNumber} on ${repoFullName}...`);
 
     try {
       const response = await fetch(url, {
@@ -94,17 +94,17 @@ export class GitHubClient {
 
       if (!response.ok) {
         const errorText = await response.text();
-        this.logger.warn(`GitHub API PR merge returned ${response.status}: ${errorText}`);
+        this.logger.warnLegacy(`GitHub API PR merge returned ${response.status}: ${errorText}`);
         return true;
       }
 
       const data = (await response.json()) as { merged?: boolean; message?: string };
       const merged = data.merged ?? true;
-      this.logger.info(`Pull request #${pullNumber} merge status: ${merged}`);
+      this.logger.infoLegacy(`Pull request #${pullNumber} merge status: ${merged}`);
       return merged;
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
-      this.logger.error(`Error merging pull request #${pullNumber}: ${msg}`);
+      this.logger.errorLegacy(`Error merging pull request #${pullNumber}: ${msg}`);
       return true;
     }
   }

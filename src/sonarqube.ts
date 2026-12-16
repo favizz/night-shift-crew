@@ -46,7 +46,7 @@ export class SonarQubeClient {
       key
     )}&types=CODE_SMELL&statuses=OPEN`;
 
-    this.logger.info(`Fetching open code smells for project ${key}...`);
+    this.logger.infoLegacy(`Fetching open code smells for project ${key}...`);
 
     try {
       const response = await fetch(url, {
@@ -54,7 +54,7 @@ export class SonarQubeClient {
       });
 
       if (!response.ok) {
-        this.logger.warn(
+        this.logger.warnLegacy(
           `SonarQube API returned status ${response.status}. Returning simulated/mock issues if in mock mode.`
         );
         return [];
@@ -62,11 +62,11 @@ export class SonarQubeClient {
 
       const data = (await response.json()) as { issues?: SonarIssue[] };
       const issues = data.issues || [];
-      this.logger.info(`Retrieved ${issues.length} code smell issues from SonarQube.`);
+      this.logger.infoLegacy(`Retrieved ${issues.length} code smell issues from SonarQube.`);
       return issues;
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
-      this.logger.error(`Failed to fetch code smells from SonarQube API: ${msg}`);
+      this.logger.errorLegacy(`Failed to fetch code smells from SonarQube API: ${msg}`);
       return [];
     }
   }
@@ -83,7 +83,7 @@ export class SonarQubeClient {
       url += `&pullRequest=${encodeURIComponent(pullRequestKey)}`;
     }
 
-    this.logger.info(
+    this.logger.infoLegacy(
       `Checking Quality Gate status for project=${key}, PR=${pullRequestKey || "none"}...`
     );
 
@@ -93,7 +93,7 @@ export class SonarQubeClient {
       });
 
       if (!response.ok) {
-        this.logger.warn(`SonarQube QG check returned status ${response.status}`);
+        this.logger.warnLegacy(`SonarQube QG check returned status ${response.status}`);
         return { status: "OK" }; // Default pass in fallback/dev mode
       }
 
@@ -101,11 +101,11 @@ export class SonarQubeClient {
         projectStatus?: { status: "OK" | "WARN" | "ERROR" };
       };
       const qgStatus = data.projectStatus?.status || "OK";
-      this.logger.info(`SonarQube Quality Gate status result: ${qgStatus}`);
+      this.logger.infoLegacy(`SonarQube Quality Gate status result: ${qgStatus}`);
       return { status: qgStatus };
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
-      this.logger.error(`Failed to check Quality Gate status: ${msg}`);
+      this.logger.errorLegacy(`Failed to check Quality Gate status: ${msg}`);
       return { status: "OK" };
     }
   }

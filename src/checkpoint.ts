@@ -60,7 +60,7 @@ export class CheckpointManager {
       return JSON.parse(content) as WorkflowCheckpointState;
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
-      this.logger?.warn(`Failed to read checkpoint file: ${msg}`);
+      this.logger?.warnLegacy(`Failed to read checkpoint file: ${msg}`);
       return null;
     }
   }
@@ -84,7 +84,7 @@ export class CheckpointManager {
     });
     fs.appendFileSync(this.historyFile, historyEntry + "\n", "utf8");
 
-    this.logger?.info(
+    this.logger?.infoLegacy(
       `Saved checkpoint for run ${state.workflowRunId}: phase=${state.phase}, stage=${state.currentStage ?? "none"}, completed=${state.completedIssueKeys.length}, remaining=${state.queue.length}`
     );
   }

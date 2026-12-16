@@ -83,23 +83,23 @@ export class OmegaSonarWorkflow {
     let state = this.checkpointManager.load();
 
     if (!state) {
-      this.logger.info("No prior checkpoint found. Initializing new workflow state...");
+      this.logger.infoLegacy("No prior checkpoint found. Initializing new workflow state...");
       state = this.checkpointManager.createInitialState();
     } else {
-      this.logger.info(
+      this.logger.infoLegacy(
         `Loaded existing checkpoint: phase=${state.phase}, stage=${state.currentStage ?? "none"}, completed=${state.completedIssueKeys.length}, queued=${state.queue.length}`
       );
     }
 
     // 1. Planner Phase
     if (state.phase === "init" || state.phase === "planning") {
-      this.logger.info("Executing Planner step...");
+      this.logger.infoLegacy("Executing Planner step...");
       state = await this.planner.plan(state, options?.mockIssues);
     }
 
     // 2. Fixer Phase
     if (state.phase === "fixing") {
-      this.logger.info("Executing Fixer step...");
+      this.logger.infoLegacy("Executing Fixer step...");
       state = await this.fixer.fixAll(state, {
         maxIssuesToFix: options?.maxIssues,
       });
@@ -166,7 +166,7 @@ export class OmegaSonarWorkflow {
       runtime,
       onEvent: (event) => {
         if (event.kind === "workflow.checkpointed") {
-          this.logger.debug(
+          this.logger.debugLegacy(
             `Omega workflow checkpoint event: runId=${event.workflowRunId}`
           );
         }

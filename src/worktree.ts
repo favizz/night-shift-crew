@@ -79,11 +79,11 @@ export class GitWorktreeManager {
     const worktreePath = this.getWorktreePath(branchName);
 
     if (fs.existsSync(worktreePath)) {
-      this.logger.warn(`Worktree directory already exists at ${worktreePath}. Removing...`);
+      this.logger.warnLegacy(`Worktree directory already exists at ${worktreePath}. Removing...`);
       await this.removeWorktree(worktreePath, branchName);
     }
 
-    this.logger.info(`Creating git worktree at ${worktreePath} with branch ${branchName}...`);
+    this.logger.infoLegacy(`Creating git worktree at ${worktreePath} with branch ${branchName}...`);
 
     const result = await this.runner(
       "git",
@@ -93,7 +93,7 @@ export class GitWorktreeManager {
 
     if (result.exitCode !== 0) {
       const err = redactSecrets(result.stderr || result.stdout, this.config);
-      this.logger.warn(`git worktree add returned exitCode ${result.exitCode}: ${err}`);
+      this.logger.warnLegacy(`git worktree add returned exitCode ${result.exitCode}: ${err}`);
       // If worktree add fails (e.g. branch already exists), fallback checkout
       if (!fs.existsSync(worktreePath)) {
         fs.mkdirSync(worktreePath, { recursive: true });
@@ -114,7 +114,7 @@ export class GitWorktreeManager {
       .filter(Boolean)
       .join("\n");
 
-    this.logger.info(`Invoking Omega subagent Tirion fixer on worktree ${worktreePath} for issue ${issue.key}...`);
+    this.logger.infoLegacy(`Invoking Omega subagent Tirion fixer on worktree ${worktreePath} for issue ${issue.key}...`);
 
     const trace = new InMemoryTraceSink();
     const profile = createShellSubagentProfile({
@@ -142,27 +142,27 @@ export class GitWorktreeManager {
 
     const success = result.status === "succeeded";
     if (success) {
-      this.logger.info(`Tirion fixer completed successfully for issue ${issue.key}.`);
-      this.logger.debug(`Trace: ${JSON.stringify(trace.events)}`);
+      this.logger.infoLegacy(`Tirion fixer completed successfully for issue ${issue.key}.`);
+      this.logger.debugLegacy(`Trace: ${JSON.stringify(trace.events)}`);
     } else {
-      this.logger.warn(`Tirion fixer failed for issue ${issue.key}. Status: ${result.status}`);
+      this.logger.warnLegacy(`Tirion fixer failed for issue ${issue.key}. Status: ${result.status}`);
     }
 
     return success;
   }
 
   public async runTests(worktreePath: string): Promise<boolean> {
-    this.logger.info(`Running tests in worktree ${worktreePath}...`);
+    this.logger.infoLegacy(`Running tests in worktree ${worktreePath}...`);
 
     const result = await this.runner("npm", ["test"], worktreePath);
 
     if (result.exitCode !== 0) {
       const safeErr = redactSecrets(result.stderr || result.stdout, this.config);
-      this.logger.warn(`Tests failed with exit code ${result.exitCode}: ${safeErr}`);
+      this.logger.warnLegacy(`Tests failed with exit code ${result.exitCode}: ${safeErr}`);
       return false;
     }
 
-    this.logger.info(`Tests passed successfully in worktree ${worktreePath}.`);
+    this.logger.infoLegacy(`Tests passed successfully in worktree ${worktreePath}.`);
     return true;
   }
 
@@ -171,7 +171,7 @@ export class GitWorktreeManager {
     branchName: string,
     commitMessage: string
   ): Promise<boolean> {
-    this.logger.info(`Committing changes in ${worktreePath}...`);
+    this.logger.infoLegacy(`Committing changes in ${worktreePath}...`);
 
     await this.runner("git", ["add", "."], worktreePath);
 
@@ -182,10 +182,10 @@ export class GitWorktreeManager {
     );
 
     if (commitRes.exitCode !== 0) {
-      this.logger.warn(`git commit returned code ${commitRes.exitCode}: ${commitRes.stderr}`);
+      this.logger.warnLegacy(`git commit returned code ${commitRes.exitCode}: ${commitRes.stderr}`);
     }
 
-    this.logger.info(`Pushing branch ${branchName} to origin...`);
+    this.logger.infoLegacy(`Pushing branch ${branchName} to origin...`);
     const pushRes = await this.runner(
       "git",
       ["push", "-u", "origin", branchName],
@@ -193,14 +193,14 @@ export class GitWorktreeManager {
     );
 
     if (pushRes.exitCode !== 0) {
-      this.logger.warn(`git push returned code ${pushRes.exitCode}: ${pushRes.stderr}`);
+      this.logger.warnLegacy(`git push returned code ${pushRes.exitCode}: ${pushRes.stderr}`);
     }
 
     return true;
   }
 
   public async removeWorktree(worktreePath: string, branchName?: string): Promise<void> {
-    this.logger.info(`Cleaning up worktree at ${worktreePath}...`);
+    this.logger.infoLegacy(`Cleaning up worktree at ${worktreePath}...`);
 
     try {
       await this.runner(
@@ -217,7 +217,7 @@ export class GitWorktreeManager {
         fs.rmSync(worktreePath, { recursive: true, force: true });
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : String(err);
-        this.logger.warn(`Failed to remove worktree folder: ${msg}`);
+        this.logger.warnLegacy(`Failed to remove worktree folder: ${msg}`);
       }
     }
 

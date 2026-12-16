@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import fs from "fs";
 import path from "path";
 import { Config, redactSecrets } from "./config.js";
@@ -5,57 +6,67 @@ import { Config, redactSecrets } from "./config.js";
 export class Logger {
   private logFilePath: string;
   private config: Config;
+  private lastHash: string = "0".repeat(64);
 
-  constructor(config: Config, customFilename?: string) {
+  constructor(config: Config) {
     this.config = config;
 
     if (!fs.existsSync(config.runsDir)) {
       fs.mkdirSync(config.runsDir, { recursive: true });
     }
 
-    const filename =
-      customFilename ||
-      `run-${new Date().toISOString().replace(/:/g, "-")}.log`;
-    this.logFilePath = path.join(config.runsDir, filename);
+    const today = new Date().toISOString().split("T")[0];
+    const existingRuns = fs.readdirSync(config.runsDir)
+      .filter(f => f.startsWith(`${today}-run-`))
+      .map(f => parseInt(f.split("-run-")[1].split(".")[0], 10))
+      .sort((a, b) => b - a);
+    
+    const n = (existingRuns[0] || 0) + 1;
+    this.logFilePath = path.join(config.runsDir, `${today}-run-${n}.log`);
   }
 
-  getFilePath(): string {
-    return this.logFilePath;
+  public log(agent: string, task: string, step: string, result: unknown, durationMs: number, model: string): void {
+    const ts = new Date().toISOString();
+    const content = {
+      ts,
+      agent,
+      task,
+      step,
+      result,
+      durationMs,
+      model,
+      prevHash: this.lastHash,
+    };
+
+    const sortedContent = Object.fromEntries(Object.entries(content).sort(([a], [b]) => a.localeCompare(b)));
+    const lineWithoutHash = JSON.stringify(sortedContent);
+    const hash = crypto.createHash("sha256").update(this.lastHash + lineWithoutHash).digest("hex");
+    
+    const lineWithHash = JSON.stringify({ ...sortedContent, hash });
+    
+    fs.appendFileSync(this.logFilePath, lineWithHash + "\n", "utf8");
+    this.lastHash = hash;
   }
 
-  public log(level: "INFO" | "WARN" | "ERROR" | "DEBUG", message: string, data?: unknown): void {
-    const timestamp = new Date().toISOString();
-    let detailStr = "";
-    if (data !== undefined) {
-      try {
-        detailStr = " " + JSON.stringify(data);
-      } catch {
-        detailStr = " [unserializable data]";
-      }
-    }
-
-    const rawLine = `[${timestamp}] [${level}] ${message}${detailStr}`;
-    const redactedLine = redactSecrets(rawLine, this.config);
-
-    fs.appendFileSync(this.logFilePath, redactedLine + "\n", "utf8");
-    if (process.env.NODE_ENV !== "test") {
-      console.log(redactedLine);
-    }
+  public info(task: string, step: string, result: unknown, durationMs: number = 0, model: string = "unknown"): void {
+    this.log("agent-orchestrator", task, step, result, durationMs, model);
   }
 
-  public info(message: string, data?: unknown): void {
-    this.log("INFO", message, data);
+  public warn(task: string, step: string, result: unknown, durationMs: number = 0, model: string = "unknown"): void {
+    this.log("agent-orchestrator", task, step, result, durationMs, model);
   }
 
-  public warn(message: string, data?: unknown): void {
-    this.log("WARN", message, data);
+  public error(task: string, step: string, result: unknown, durationMs: number = 0, model: string = "unknown"): void {
+    this.log("agent-orchestrator", task, step, result, durationMs, model);
   }
 
-  public error(message: string, data?: unknown): void {
-    this.log("ERROR", message, data);
+  public debug(task: string, step: string, result: unknown, durationMs: number = 0, model: string = "unknown"): void {
+    this.log("agent-orchestrator", task, step, result, durationMs, model);
   }
 
-  public debug(message: string, data?: unknown): void {
-    this.log("DEBUG", message, data);
-  }
+  public infoLegacy(message: string): void { this.log("agent-orchestrator", "legacy", "legacy", message, 0, "unknown"); }
+  public warnLegacy(message: string): void { this.log("agent-orchestrator", "legacy", "legacy", message, 0, "unknown"); }
+  public errorLegacy(message: string): void { this.log("agent-orchestrator", "legacy", "legacy", message, 0, "unknown"); }
+  public debugLegacy(message: string): void { this.log("agent-orchestrator", "legacy", "legacy", message, 0, "unknown"); }
 }
+

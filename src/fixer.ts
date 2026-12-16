@@ -41,7 +41,7 @@ export class FixerAgent {
     const maxIssues = options?.maxIssuesToFix ?? Infinity;
     let fixedInThisRun = 0;
 
-    this.logger.info("Fixer Agent: Starting processing queue of code smells...");
+    this.logger.infoLegacy("Fixer Agent: Starting processing queue of code smells...");
 
     while (
       (currentState.currentIssue || currentState.queue.length > 0) &&
@@ -55,7 +55,7 @@ export class FixerAgent {
 
     if (currentState.queue.length === 0 && !currentState.currentIssue) {
       currentState.phase = "completed";
-      this.logger.info(
+      this.logger.infoLegacy(
         `Fixer Agent: All issues processed. Completed: ${currentState.completedIssueKeys.length}, Failed: ${currentState.failedIssueKeys.length}`
       );
     }
@@ -74,7 +74,7 @@ export class FixerAgent {
     }
 
     const issue = state.currentIssue;
-    this.logger.info(
+    this.logger.infoLegacy(
       `Fixer Agent: Handling issue ${issue.key} [${issue.severity}] - ${issue.rule} at stage ${state.currentStage}...`
     );
 
@@ -170,7 +170,7 @@ export class FixerAgent {
             `fix(sonarqube): resolve ${issue.key}`
           );
           if (!merged) {
-            this.logger.warn(`Could not automatically merge PR #${prNumber}`);
+            this.logger.warnLegacy(`Could not automatically merge PR #${prNumber}`);
           }
         }
         state.currentStage = "pr_merged";
@@ -190,11 +190,11 @@ export class FixerAgent {
       state.currentPr = null;
       this.checkpointManager.save(state);
 
-      this.logger.info(`Fixer Agent: Issue ${issue.key} successfully fixed and merged.`);
+      this.logger.infoLegacy(`Fixer Agent: Issue ${issue.key} successfully fixed and merged.`);
       return true;
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
-      this.logger.error(`Fixer Agent: Failed processing issue ${issue.key}: ${msg}`);
+      this.logger.errorLegacy(`Fixer Agent: Failed processing issue ${issue.key}: ${msg}`);
 
       // Attempt worktree cleanup
       if (worktreePath) {
