@@ -71,6 +71,21 @@ export class SonarQubeClient {
     }
   }
 
+  public async getIssues(projectKey: string, pullRequestKey: string): Promise<SonarIssue[]> {
+    const url = `${this.config.sonarHostUrl}/api/issues/search?componentKeys=${encodeURIComponent(
+      projectKey
+    )}&pullRequest=${encodeURIComponent(pullRequestKey)}&resolved=false`;
+
+    try {
+      const response = await fetch(url, { headers: this.getAuthHeaders() });
+      if (!response.ok) return [];
+      const data = (await response.json()) as { issues?: SonarIssue[] };
+      return data.issues || [];
+    } catch {
+      return [];
+    }
+  }
+
   public async pollQualityGate(
     pullRequestKey: string,
     timeoutMs: number = 20 * 60 * 1000,
@@ -89,7 +104,7 @@ export class SonarQubeClient {
   public async getQualityGateStatus(
     projectKey?: string,
     pullRequestKey?: string
-  ): Promise<{ status: "OK" | "WARN" | "ERROR" | "NONE" | "UNKNOWN"; conditions?: unknown[] }> {
+  ): Promise<{ status: "OK" | "WARN" | "ERROR" | "NONE" | "UNKNOWN" | "TIMEOUT"; conditions?: Array<{ metric: string; status: string; actualValue?: string }> }> {
     const key = projectKey || this.config.sonarProjectKey;
     let url = `${this.config.sonarHostUrl}/api/qualitygates/project_status?projectKey=${encodeURIComponent(
       key
@@ -113,7 +128,7 @@ export class SonarQubeClient {
       }
 
       const data = (await response.json()) as {
-        projectStatus?: { status: "OK" | "WARN" | "ERROR" | "NONE"; conditions?: unknown[] };
+        projectStatus?: { status: "OK" | "WARN" | "ERROR" | "NONE"; conditions?: Array<{ metric: string; status: string; actualValue?: string }> };
       };
       const qgStatus = data.projectStatus?.status || "UNKNOWN";
       const conditions = data.projectStatus?.conditions;

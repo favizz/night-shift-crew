@@ -156,20 +156,24 @@ export class FixerAgent {
       // 6. Stage: Check SonarQube Quality Gate on Pull Request
       if (state.currentStage === "pr_opened") {
         const prNumber = state.currentPr?.number;
-        const qgStatus = await this.sonarClient.pollQualityGate(
-          prNumber ? String(prNumber) : "",
-          this.config.gateTimeoutMs ?? 1200000,
-          this.config.gatePollMs ?? 30000
-        );
+        const qgStatus = await this.sonarClient.getQualityGateStatus(this.config.sonarProjectKey, prNumber ? String(prNumber) : "");
 
-        if (qgStatus === "OK") {
+        if (qgStatus.status === "OK") {
           state.currentStage = "quality_gate_passed";
           this.logger.infoLegacy(`gate_ok: PR #${prNumber} quality gate passed`);
           this.checkpointManager.save(state);
-        } else if (qgStatus === "ERROR") {
+        } else if (qgStatus.status === "ERROR") {
           if (state.gateRetries < 1) {
             state.gateRetries++;
-            this.logger.infoLegacy(`gate_error_retry: PR #${prNumber} failed QG, retrying...`);
+            
+            // ... (b) run Tirion again
+            const tirionSuccess = await this.worktreeManager.runTirionFix(worktreePath!, issue);
+            if (!tirionSuccess) throw new Error("Second Tirion pass failed");
+            
+            // (c) run tests, commit and push
+            if (!(await this.worktreeManager.runTests(worktreePath!))) throw new Error("Tests failed on retry");
+            await this.worktreeManager.commitAndPush(worktreePath!, branchName, `fix(sonarqube): resolve issues from quality gate failure`);
+            
             this.checkpointManager.save(state);
             return await this.processNextIssue(state); 
           } else {
@@ -180,12 +184,15 @@ export class FixerAgent {
             this.logger.infoLegacy(`gate_failed: PR #${prNumber} failed QG after retry`);
             return false;
           }
-        } else { // TIMEOUT
+        } else if (qgStatus.status === "TIMEOUT") {
           await this.githubClient.addLabel(prNumber!, "needs-human");
           state.currentStage = "skipped:gate_timeout";
           this.checkpointManager.save(state);
           this.logger.infoLegacy(`gate_timeout: PR #${prNumber} quality gate timed out`);
           return false;
+        } else { // UNKNOWN/NONE
+           // Poll again
+           return await this.processNextIssue(state);
         }
       }
       

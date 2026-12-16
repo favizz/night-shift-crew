@@ -1,7 +1,8 @@
 import { Config } from "./config.js";
 import { Logger } from "./logger.js";
-import { SonarQubeClient, SonarIssue } from "./sonarqube.js";
+import { getFilePathFromComponent } from "./sonar-path.js";
 import { CheckpointManager, WorkflowCheckpointState } from "./checkpoint.js";
+import { SonarQubeClient, SonarIssue } from "./sonarqube.js";
 
 const SEVERITY_WEIGHTS: Record<string, number> = {
   BLOCKER: 5,
@@ -56,8 +57,8 @@ export class PlannerAgent {
 
     // Prioritize: non-test files first (by severity), then test files (by severity)
     filteredIssues.sort((a, b) => {
-      const isATest = a.component.startsWith("tests/");
-      const isBTest = b.component.startsWith("tests/");
+      const isATest = getFilePathFromComponent(a.component).startsWith("tests/");
+      const isBTest = getFilePathFromComponent(b.component).startsWith("tests/");
 
       if (isATest !== isBTest) {
         return isATest ? 1 : -1;

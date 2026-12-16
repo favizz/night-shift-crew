@@ -6,6 +6,7 @@ import { CommandSubagentRunner, createShellSubagentProfile, LocalSandbox, InMemo
 import { Config, redactSecrets } from "./config.js";
 import { Logger } from "./logger.js";
 import { SonarIssue } from "./sonarqube.js";
+import { getFilePathFromComponent } from "./sonar-path.js";
 
 // ... (other imports)
 
@@ -71,7 +72,7 @@ export class GitWorktreeManager {
   }
 
   public issueFilePath(issue: SonarIssue): string {
-    return issue.component.split(":").slice(1).join(":");
+    return getFilePathFromComponent(issue.component);
   }
 
   public getWorktreePath(branchName: string): string {
@@ -162,10 +163,21 @@ export class GitWorktreeManager {
     }
 
     const diffResult = await this.runner("git", ["diff", "--numstat"], worktreePath);
+    const statusResult = await this.runner("git", ["status", "--porcelain"], worktreePath);
     const lines = diffResult.stdout.trim().split("\n");
+    const statusLines = statusResult.stdout.trim().split("\n");
     let added = 0;
     let removed = 0;
-    let filesChanged = lines.length;
+    
+    let untrackedFiles = 0;
+    for (const line of statusLines) {
+      if (line.startsWith("??")) {
+        untrackedFiles++;
+      }
+    }
+
+    let filesChanged = lines.length + untrackedFiles;
+    if (lines.length === 1 && lines[0] === "") filesChanged = untrackedFiles;
 
     for (const line of lines) {
       const parts = line.split("\t");
@@ -175,8 +187,7 @@ export class GitWorktreeManager {
       }
     }
 
-    const MAX_DIFF_LINES = 20;
-    if (added + removed > MAX_DIFF_LINES || filesChanged > 1) {
+    if (added + removed > this.config.maxDiffLines || filesChanged > 1) {
       this.logger.warnLegacy(`Fix too large: ${added + removed} lines changed in ${filesChanged} files. Reverting.`);
       await this.runner("git", ["checkout", "--", "."], worktreePath);
       await this.runner("git", ["clean", "-fd", "-e", "node_modules"], worktreePath);

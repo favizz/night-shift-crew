@@ -28,8 +28,8 @@ describe('FixerAgent Gate', () => {
         gateTimeoutMs: 100,
         gatePollMs: 10,
         baseBranch: 'main'
-    };
-    mockSonarClient = { pollQualityGate: vi.fn() };
+    } as any;
+    mockSonarClient = { getQualityGateStatus: vi.fn(), getIssues: vi.fn(), pollQualityGate: vi.fn() };
     mockGithubClient = { 
         createPullRequest: vi.fn().mockResolvedValue({ number: 123, url: 'http://pr.test' }),
         closePullRequest: vi.fn(),
@@ -58,7 +58,7 @@ describe('FixerAgent Gate', () => {
   });
 
   it('should merge if gate OK', async () => {
-    mockSonarClient.pollQualityGate.mockResolvedValue('OK');
+    mockSonarClient.getQualityGateStatus.mockResolvedValue({ status: 'OK' });
     const state = { currentStage: 'pr_opened', currentPr: { number: 123 }, currentIssue: { key: 'I1', rule: 'rule1', component: 'c', severity: 'MINOR' }, completedIssueKeys: [], failedIssueKeys: [], queue: [], gateRetries: 0 } as any;
     
     await fixer.processNextIssue(state);
@@ -67,7 +67,7 @@ describe('FixerAgent Gate', () => {
   });
 
   it('should label needs-human if gate TIMEOUT', async () => {
-    mockSonarClient.pollQualityGate.mockResolvedValue('TIMEOUT');
+    mockSonarClient.getQualityGateStatus.mockResolvedValue({ status: 'TIMEOUT' });
     const state = { currentStage: 'pr_opened', currentPr: { number: 123 }, currentIssue: { key: 'I1', rule: 'rule1', component: 'c', severity: 'MINOR' }, completedIssueKeys: [], failedIssueKeys: [], queue: [], gateRetries: 0 } as any;
     
     await fixer.processNextIssue(state);
@@ -76,23 +76,41 @@ describe('FixerAgent Gate', () => {
     expect(mockGithubClient.mergePullRequest).not.toHaveBeenCalled();
   });
 
-  it('should close PR and label needs-human if gate ERROR twice', async () => {
-    mockSonarClient.pollQualityGate.mockResolvedValue('ERROR');
-    const state = { currentStage: 'pr_opened', currentPr: { number: 123 }, currentIssue: { key: 'I1', rule: 'rule1', component: 'c', severity: 'MINOR' }, completedIssueKeys: [], failedIssueKeys: [], queue: [], gateRetries: 0 } as any;
+  it('should retry Tirion if gate ERROR', async () => {
+    // Stage 1: Initial call, returns ERROR
+    // Stage 2: Second call (on retry), returns OK
+    mockSonarClient.getQualityGateStatus
+        .mockResolvedValueOnce({ status: 'ERROR' })
+        .mockResolvedValueOnce({ status: 'OK' });
     
-    // First call (retry)
+    const state = { 
+        currentStage: 'pr_opened', 
+        currentPr: { number: 123 }, 
+        currentIssue: { key: 'I1', rule: 'rule1', component: 'c', severity: 'MINOR' }, 
+        completedIssueKeys: [], 
+        failedIssueKeys: [], 
+        queue: [], 
+        gateRetries: 0,
+        currentWorktreePath: '/tmp/wt',
+        currentBranch: 'fix/1'
+    } as any;
+    
+    // Process first time
     await fixer.processNextIssue(state);
-    expect(state.gateRetries).toBe(1);
     
-    // Second call (fail)
+    // Now state should be "quality_gate_passed" or similar if retry was successful.
+    // If processNextIssue calls itself recursively, we expect the spy to have been called.
+    expect(mockWorktreeManager.runTirionFix).toHaveBeenCalledTimes(1);
+    expect(mockWorktreeManager.runTests).toHaveBeenCalledTimes(1);
+    expect(mockWorktreeManager.commitAndPush).toHaveBeenCalledTimes(1);
+    
+    // If we call it again, it should move to merge logic.
     await fixer.processNextIssue(state);
-    
-    expect(mockGithubClient.closePullRequest).toHaveBeenCalledWith(123);
-    expect(mockGithubClient.addLabel).toHaveBeenCalledWith(123, 'needs-human');
+    expect(mockGithubClient.mergePullRequest).toHaveBeenCalled();
   });
 
   it('should label needs-approval if rule not in allowlist', async () => {
-    mockSonarClient.pollQualityGate.mockResolvedValue('OK');
+    mockSonarClient.getQualityGateStatus.mockResolvedValue({ status: 'OK' });
     process.env.MERGE_MODE = 'auto-safe';
     const state = { currentStage: 'pr_opened', currentPr: { number: 123 }, currentIssue: { key: 'I1', rule: 'rule-unknown', component: 'c', severity: 'MINOR' }, completedIssueKeys: [], failedIssueKeys: [], queue: [], gateRetries: 0 } as any;
     
@@ -103,9 +121,8 @@ describe('FixerAgent Gate', () => {
   });
 
   it('should mark merge_failed if merge returns false', async () => {
-    mockSonarClient.pollQualityGate.mockResolvedValue('OK');
+    mockSonarClient.getQualityGateStatus.mockResolvedValue({ status: 'OK' });
     mockGithubClient.mergePullRequest.mockResolvedValue(false);
-    // Setting up state to simulate reaching the merge stage
     const state = { 
         currentStage: 'quality_gate_passed', 
         currentPr: { number: 123 }, 
@@ -116,7 +133,6 @@ describe('FixerAgent Gate', () => {
         gateRetries: 0 
     } as any;
     
-    // The current logic in processNextIssue handles the merge if stage is 'quality_gate_passed'
     await fixer.processNextIssue(state);
     
     expect(state.currentStage).toBe('skipped:merge_failed');

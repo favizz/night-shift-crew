@@ -14,6 +14,7 @@ export interface Config {
   gatePollMs: number;
   baseBranch: string;
   testCommand: string;
+  maxDiffLines: number;
 }
 
 export function loadConfig(overrideEnv?: Record<string, string>): Config {
@@ -35,6 +36,7 @@ export function loadConfig(overrideEnv?: Record<string, string>): Config {
   const gatePollMs = parseInt(env.GATE_POLL_MS || "30000", 10);
   const baseBranch = env.BASE_BRANCH || "main";
   const testCommand = env.TEST_COMMAND || "npm test";
+  const maxDiffLines = parseInt(env.MAX_DIFF_LINES || "20", 10);
 
   return {
     geminiApiKey,
@@ -50,6 +52,7 @@ export function loadConfig(overrideEnv?: Record<string, string>): Config {
     gatePollMs,
     baseBranch,
     testCommand,
+    maxDiffLines,
   };
 }
 
