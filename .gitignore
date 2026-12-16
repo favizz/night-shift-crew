@@ -1,0 +1,19 @@
+# Environment variables
+.env
+.env.local
+
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+
+# Workflow runtime output and logs
+runs/
+.worktrees/
+checkpoint.json
+checkpoint.json.tmp
+checkpoints.jsonl
+
+# Testing
+coverage/

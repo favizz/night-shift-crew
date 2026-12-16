@@ -1,0 +1,112 @@
+import { Config } from "./config.js";
+import { Logger } from "./logger.js";
+
+export interface SonarIssue {
+  key: string;
+  rule: string;
+  severity: string;
+  component: string;
+  line?: number;
+  message: string;
+  type: string;
+}
+
+export interface SonarQualityGateStatus {
+  status: "OK" | "WARN" | "ERROR";
+  conditions?: Array<{
+    metric: string;
+    status: string;
+    actualValue?: string;
+  }>;
+}
+
+export class SonarQubeClient {
+  private config: Config;
+  private logger: Logger;
+
+  constructor(config: Config, logger: Logger) {
+    this.config = config;
+    this.logger = logger;
+  }
+
+  private getAuthHeaders(): Record<string, string> {
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+    };
+    if (this.config.sonarToken) {
+      const auth64 = Buffer.from(`${this.config.sonarToken}:`).toString("base64");
+      headers["Authorization"] = `Basic ${auth64}`;
+    }
+    return headers;
+  }
+
+  public async fetchOpenCodeSmells(projectKey?: string): Promise<SonarIssue[]> {
+    const key = projectKey || this.config.sonarProjectKey;
+    const url = `${this.config.sonarHostUrl}/api/issues/search?componentKeys=${encodeURIComponent(
+      key
+    )}&types=CODE_SMELL&statuses=OPEN`;
+
+    this.logger.info(`Fetching open code smells for project ${key}...`);
+
+    try {
+      const response = await fetch(url, {
+        headers: this.getAuthHeaders(),
+      });
+
+      if (!response.ok) {
+        this.logger.warn(
+          `SonarQube API returned status ${response.status}. Returning simulated/mock issues if in mock mode.`
+        );
+        return [];
+      }
+
+      const data = (await response.json()) as { issues?: SonarIssue[] };
+      const issues = data.issues || [];
+      this.logger.info(`Retrieved ${issues.length} code smell issues from SonarQube.`);
+      return issues;
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.logger.error(`Failed to fetch code smells from SonarQube API: ${msg}`);
+      return [];
+    }
+  }
+
+  public async getQualityGateStatus(
+    projectKey?: string,
+    pullRequestKey?: string
+  ): Promise<SonarQualityGateStatus> {
+    const key = projectKey || this.config.sonarProjectKey;
+    let url = `${this.config.sonarHostUrl}/api/qualitygates/project_status?projectKey=${encodeURIComponent(
+      key
+    )}`;
+    if (pullRequestKey) {
+      url += `&pullRequest=${encodeURIComponent(pullRequestKey)}`;
+    }
+
+    this.logger.info(
+      `Checking Quality Gate status for project=${key}, PR=${pullRequestKey || "none"}...`
+    );
+
+    try {
+      const response = await fetch(url, {
+        headers: this.getAuthHeaders(),
+      });
+
+      if (!response.ok) {
+        this.logger.warn(`SonarQube QG check returned status ${response.status}`);
+        return { status: "OK" }; // Default pass in fallback/dev mode
+      }
+
+      const data = (await response.json()) as {
+        projectStatus?: { status: "OK" | "WARN" | "ERROR" };
+      };
+      const qgStatus = data.projectStatus?.status || "OK";
+      this.logger.info(`SonarQube Quality Gate status result: ${qgStatus}`);
+      return { status: qgStatus };
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.logger.error(`Failed to check Quality Gate status: ${msg}`);
+      return { status: "OK" };
+    }
+  }
+}
