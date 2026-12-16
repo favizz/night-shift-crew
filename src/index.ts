@@ -26,7 +26,7 @@ async function main() {
   const maxIssuesIdx = args.indexOf("--max-issues");
   let maxIssues: number | undefined;
   if (maxIssuesIdx !== -1 && args[maxIssuesIdx + 1]) {
-    maxIssues = parseInt(args[maxIssuesIdx + 1], 10);
+    maxIssues = Number.parseInt(args[maxIssuesIdx + 1], 10);
     logger.info(`Max issues to fix limited to ${maxIssues}`);
   }
 
