@@ -35,7 +35,7 @@ async function main() {
   process.on("SIGTERM", () => handleSignal("SIGTERM", 130));
 
   try {
-    const psOutput = execFileSync("ps", ["-axo", "pid=,command="], { encoding: "utf8" });
+    const psOutput = execFileSync("/bin/ps", ["-axo", "pid=,command="], { encoding: "utf8" });
     const worktreesDir = path.join(config.targetRepoPath, ".worktrees");
     const orphanPids = findOrphanTirionPids(psOutput, worktreesDir);
     for (const pid of orphanPids) {

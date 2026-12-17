@@ -63,18 +63,17 @@ export function releaseLock(lockFile: string): void {
 export function findOrphanTirionPids(psOutput: string, worktreesDir: string): number[] {
   const lines = psOutput.split("\n");
   const pids: number[] = [];
-  const normalizedWorktreesDir = path.resolve(worktreesDir);
   const currentPid = process.pid;
 
   for (const line of lines) {
     const trimmed = line.trim();
     if (!trimmed) continue;
-    // Match line format: pid followed by space/command
-    const match = trimmed.match(/^(\d+)\s+(.+)$/);
-    if (!match) continue;
-
-    const pid = Number.parseInt(match[1], 10);
-    const cmd = match[2];
+    const sp = trimmed.indexOf(" ");
+    if (sp <= 0) continue;
+    const pidText = trimmed.slice(0, sp);
+    if (!/^\d+$/.test(pidText)) continue;
+    const pid = Number.parseInt(pidText, 10);
+    const cmd = trimmed.slice(sp + 1).trim();
 
     if (pid === currentPid) continue;
 
