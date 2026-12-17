@@ -1,4 +1,5 @@
 import type { NightSummary } from "./parse.js";
+import { renderHtmlPage } from "./html.js";
 
 export interface RenderContext {
   logFile: string;
@@ -93,22 +94,5 @@ export function renderMarkdown(s: NightSummary, ctx: RenderContext): string {
 }
 
 export function renderHtml(s: NightSummary, ctx: RenderContext): string {
-  const md = renderMarkdown(s, ctx);
-  return `<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Morning report ${formatDate(s.startedAt || "")}</title>
-  <style>
-    body { font-family: sans-serif; max-width: 860px; margin: 0 auto; padding: 16px; }
-    table { width: 100%; border-collapse: collapse; }
-    table, th, td { border: 1px solid #ccc; padding: 8px; }
-    @media (prefers-color-scheme: dark) { body { background: #121212; color: #eee; } }
-  </style>
-</head>
-<body>
-  <pre>${escapeHtml(md)}</pre>
-</body>
-</html>`;
+  return renderHtmlPage(s, ctx);
 }

@@ -43,5 +43,8 @@ describe("report render", () => {
     const html = renderHtml(summary, ctx);
     expect(html).toContain("<!doctype html>");
     expect(html).toContain("&lt;b&gt;error&lt;/b&gt;");
+    expect(html).toContain('class="tiles"');
+    expect(html).toContain("https://github.com/repo1/pull/3");
+    expect(html).not.toContain("<pre>");
   });
 });
