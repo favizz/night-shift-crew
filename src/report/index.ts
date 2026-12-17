@@ -1,8 +1,8 @@
 import fs from "fs";
 import path from "path";
-import crypto from "crypto";
 import { parseNightLog } from "./parse.js";
 import { renderMarkdown, renderHtml } from "./render.js";
+import { verifyLogDetailed } from "../verify-log.js";
 
 // Ensure Node env
 if (process.env.NODE_ENV !== "test") {
@@ -10,12 +10,6 @@ if (process.env.NODE_ENV !== "test") {
     console.error(err);
     process.exit(1);
   });
-}
-
-export function calculateHash(prevHash: string, line: string): string {
-  const hash = crypto.createHash("sha256");
-  hash.update(prevHash + line);
-  return hash.digest("hex");
 }
 
 async function main() {
@@ -50,20 +44,8 @@ async function main() {
   }
 
   // 1. Integrity check
-  const lines = fs.readFileSync(logFile, "utf8").split("\n").filter(Boolean);
-  let prevHash = "0".repeat(64);
-  let ok = true;
-  for (let i = 0; i < lines.length; i++) {
-    const obj = JSON.parse(lines[i]);
-    const { hash: currentHash, ...content } = obj;
-    const sortedContent = JSON.stringify(content, Object.keys(content).sort());
-    if (currentHash !== calculateHash(prevHash, sortedContent)) {
-      console.error(`Broken at line ${i + 1}`);
-      ok = false;
-      break;
-    }
-    prevHash = currentHash;
-  }
+  const integrity = verifyLogDetailed(logFile);
+  if (!integrity.ok) console.error(`Hash chain broken at line ${integrity.brokenAt}`);
 
   // 2. Gates
   const config = JSON.parse(fs.readFileSync("config/targets.json", "utf-8"));
@@ -73,17 +55,18 @@ async function main() {
 
   for (const t of config) {
     if (!sonarToken) {
-        gates[t.sonarProjectKey] = "UNKNOWN";
+        gates[t.name] = "UNKNOWN";
         continue;
     }
     try {
-        const resp = await fetch(`${sonarHost}/api/qualitygates/project_status?projectKey=${t.sonarProjectKey}`, {
+        const resp = await fetch(`${sonarHost}/api/qualitygates/project_status?projectKey=${encodeURIComponent(t.sonarProjectKey)}`, {
             headers: { Authorization: `Bearer ${sonarToken}` }
         });
+        if (!resp.ok) { gates[t.name] = "UNKNOWN"; continue; }
         const data = (await resp.json()) as { projectStatus?: { status: string } };
-        gates[t.sonarProjectKey] = data.projectStatus?.status || "UNKNOWN";
+        gates[t.name] = data.projectStatus?.status || "UNKNOWN";
     } catch {
-        gates[t.sonarProjectKey] = "UNKNOWN";
+        gates[t.name] = "UNKNOWN";
     }
   }
 
@@ -91,7 +74,7 @@ async function main() {
   const summary = parseNightLog(fs.readFileSync(logFile, "utf-8"));
   const context = {
       logFile: path.basename(logFile),
-      integrity: { ok, lines: lines.length, brokenAt: ok ? undefined : lines.length },
+      integrity,
       gates
   };
   const md = renderMarkdown(summary, context);
@@ -118,10 +101,11 @@ async function main() {
               Accept: "application/vnd.github+json"
           },
           body: JSON.stringify({
-              title: `Morning report ${new Date().toISOString().split("T")[0]}`,
+              title: `Morning report ${summary.startedAt?.slice(0, 10) ?? new Date().toISOString().slice(0, 10)}`,
               body: md
           })
       });
+      if (!resp.ok) { console.error(`Posting failed: HTTP ${resp.status}`); process.exit(1); }
       const data = (await resp.json()) as { html_url: string };
       console.log(data.html_url);
   }
