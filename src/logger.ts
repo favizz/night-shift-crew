@@ -1,6 +1,6 @@
-import crypto from "crypto";
-import fs from "fs";
-import path from "path";
+import * as crypto from "crypto";
+import * as fs from "fs";
+import * as path from "path";
 import { Config, redactSecrets } from "./config.js";
 
 export function nextRunLogPath(runsDir: string, now: Date = new Date()): string {
