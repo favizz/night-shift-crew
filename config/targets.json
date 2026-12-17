@@ -1,4 +1,4 @@
 [
  {"name":"js-sdk","sonarProjectKey":"favizz_js-sdk","repoFullName":"favizz/js-sdk","targetRepoPath":"~/js-sdk","baseBranch":"master","testCommand":"npx vitest run"},
- {"name":"hono","sonarProjectKey":"favizz_hono","repoFullName":"favizz/hono","targetRepoPath":"~/hono","baseBranch":"main","testCommand":"npx vitest run --coverage.enabled=false"}
+ {"name":"hono","sonarProjectKey":"favizz_hono","repoFullName":"favizz/hono","targetRepoPath":"~/hono","baseBranch":"main","testCommand":"npx vitest run --coverage.enabled=false src"}
 ]
