@@ -170,7 +170,7 @@ export class FixerAgent {
         state.currentWorktreePath = worktreePath;
         state.currentStage = "worktree_created";
         this.checkpointManager.save(state);
-      } else if (state.currentWorktreePath) {
+      } else if (state.currentStage === "worktree_created") {
         this.logger.infoLegacy(`worktree_reset: discarding partial edits from an interrupted run`);
         await this.worktreeManager.resetWorktree(worktreePath);
       }

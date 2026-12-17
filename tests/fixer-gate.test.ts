@@ -174,4 +174,22 @@ describe('FixerAgent Gate', () => {
     expect(state.completedIssueKeys).toContain('I1');
     expect(mockGithubClient.mergePullRequest).not.toHaveBeenCalled();
   });
+
+  it('should NOT call worktreeManager.resetWorktree when resuming at tests_passed with currentWorktreePath set', async () => {
+    mockSonarClient.pollQualityGate.mockResolvedValue('OK');
+    const state = { 
+        currentStage: 'tests_passed', 
+        currentIssue: { key: 'I1', rule: 'rule1', component: 'c', severity: 'MINOR' }, 
+        completedIssueKeys: [], 
+        failedIssueKeys: [], 
+        queue: [], 
+        gateRetries: 0,
+        currentWorktreePath: '/tmp/wt',
+        currentBranch: 'fix/1'
+    } as any;
+    
+    await fixer.processNextIssue(state);
+    
+    expect(mockWorktreeManager.resetWorktree).not.toHaveBeenCalled();
+  });
 });
