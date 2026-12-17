@@ -1,3 +1,10 @@
+export class NoModelAvailableError extends Error {
+  constructor(public readonly resetAt: Date | null) {
+    super("All models are out of quota");
+    this.name = "NoModelAvailableError";
+  }
+}
+
 export const DEFAULT_MODEL_CHAIN = [
   "gemini-3.1-flash-lite",
   "gemini-3.5-flash-lite",

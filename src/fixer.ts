@@ -5,6 +5,7 @@ import { SonarQubeClient } from "./sonarqube.js";
 import { GitHubClient } from "./github.js";
 import { GitWorktreeManager } from "./worktree.js";
 import { CheckpointManager, WorkflowCheckpointState } from "./checkpoint.js";
+import { NoModelAvailableError } from "./models.js";
 
 export interface FixerOptions {
   maxIssuesToFix?: number;
@@ -92,8 +93,16 @@ export class FixerAgent {
       (currentState.currentIssue || currentState.queue.length > 0) &&
       attemptedIssues < maxIssues
     ) {
-      const success = await this.processNextIssue(currentState);
-      attemptedIssues++;
+      try {
+        const success = await this.processNextIssue(currentState);
+        attemptedIssues++;
+      } catch (err: unknown) {
+        if (err instanceof NoModelAvailableError) {
+          await this.waitForQuota(err.resetAt);
+          continue;
+        }
+        throw err;
+      }
     }
 
     if (currentState.queue.length === 0 && !currentState.currentIssue) {
@@ -105,6 +114,19 @@ export class FixerAgent {
 
     this.checkpointManager.save(currentState);
     return currentState;
+  }
+
+  private sleep: (ms: number) => Promise<void> = (ms) => new Promise(r => setTimeout(r, ms));
+
+  private async waitForQuota(resetAt: Date | null): Promise<void> {
+    const target = resetAt ? new Date(resetAt.getTime() + 60000) : new Date(Date.now() + 60 * 60 * 1000);
+    while (Date.now() < target.getTime()) {
+      const remaining = target.getTime() - Date.now();
+      const waitTime = Math.min(10 * 60 * 1000, remaining);
+      this.logger.infoLegacy(`idle: all models out of quota, waiting until ${target.toISOString()}`);
+      await this.sleep(Math.max(1000, waitTime));
+    }
+    this.logger.infoLegacy(`idle_end: retrying models`);
   }
 
   public async processNextIssue(state: WorkflowCheckpointState): Promise<boolean> {
@@ -293,6 +315,7 @@ export class FixerAgent {
       
       return false;
     } catch (err: unknown) {
+      if (err instanceof NoModelAvailableError) throw err;
       const msg = err instanceof Error ? err.message : String(err);
       this.logger.errorLegacy(`Fixer Agent: Failed processing issue ${issue.key}: ${msg}`);
 
