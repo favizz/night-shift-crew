@@ -75,7 +75,7 @@ export function renderMarkdown(s: NightSummary, ctx: RenderContext): string {
       : "Nothing was skipped.",
     "",
     "## Timeline",
-    `| Time | Event |\n|---|---|\n| ${startTime} | Night started (window to ${s.windowEndsAt || ""}) |`,
+    `| Time | Event |\n|---|---|\n| ${startTime} | Night started (window to ${wib(s.windowEndsAt)}) |`,
     ...s.sweeps.map(sw => {
       const issues = s.issues.filter(i => i.startedAt && new Date(i.startedAt) >= new Date(sw.startedAt) && new Date(i.startedAt) <= (new Date(sw.endedAt || "9999-12-31")));
       const issueStr = issues.length > 0 ? `: ${issues.map(i => `${i.rule.split("typescript:")[1]} -> ${i.outcome}${i.pr ? `, PR #${i.pr.number}` : ""}`).join("; ")}` : "";
