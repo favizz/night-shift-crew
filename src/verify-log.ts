@@ -9,14 +9,14 @@ export function calculateHash(prevHash: string, line: string): string {
   return hash.digest("hex");
 }
 
-export function verifyLog(logFilePath: string): boolean {
-  if (!fs.existsSync(logFilePath)) return true;
+export function verifyLogDetailed(logFilePath: string): { ok: boolean; lines: number; brokenAt?: number } {
+  if (!fs.existsSync(logFilePath)) return { ok: true, lines: 0 };
 
   const lines = fs.readFileSync(logFilePath, "utf8").split("\n").filter(Boolean);
   let prevHash = "0".repeat(64);
 
-  for (const line of lines) {
-    const parts = JSON.parse(line);
+  for (let i = 0; i < lines.length; i++) {
+    const parts = JSON.parse(lines[i]);
     const { hash: currentHash, ...content } = parts;
     
     // Deterministic stringify
@@ -25,11 +25,15 @@ export function verifyLog(logFilePath: string): boolean {
     
     const expectedHash = calculateHash(prevHash, lineWithoutHash);
     if (currentHash !== expectedHash) {
-      return false;
+      return { ok: false, lines: lines.length, brokenAt: i + 1 };
     }
     prevHash = currentHash;
   }
-  return true;
+  return { ok: true, lines: lines.length };
+}
+
+export function verifyLog(logFilePath: string): boolean {
+  return verifyLogDetailed(logFilePath).ok;
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
