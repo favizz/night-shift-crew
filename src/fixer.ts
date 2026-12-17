@@ -6,6 +6,7 @@ import { GitHubClient } from "./github.js";
 import { GitWorktreeManager } from "./worktree.js";
 import { CheckpointManager, WorkflowCheckpointState } from "./checkpoint.js";
 import { NoModelAvailableError } from "./models.js";
+import { acceptFix } from "./acceptance.js";
 
 export interface FixerOptions {
   maxIssuesToFix?: number;
@@ -179,18 +180,30 @@ export class FixerAgent {
       if (state.currentStage === "worktree_created") {
         const tirionSuccess = await this.worktreeManager.runTirionFix(worktreePath, issue);
         if (!tirionSuccess) {
-          throw new Error(`No acceptable fix for issue ${issue.key}: Tirion failed, or its change was too large or a no-op (see the line above)`);
+          throw new Error(`Tirion could not produce a fix for issue ${issue.key} (see the line above)`);
         }
         state.currentStage = "tirion_ran";
         this.checkpointManager.save(state);
       }
 
-      // 4. Stage: run tests
+      // 4. Stage: Omega acceptance gate (size, real change, tests). One retry with Omega's feedback.
       if (state.currentStage === "tirion_ran") {
-        const testsPassed = await this.worktreeManager.runTests(worktreePath);
-        if (!testsPassed) {
-          throw new Error(`Tests failed after applying fix for issue ${issue.key}`);
+        const retries = Number.parseInt(process.env.ACCEPTANCE_RETRIES || "1", 10);
+        const deps = { maxDiffLines: this.config.maxDiffLines, runTests: () => this.worktreeManager.runTestsDetailed(worktreePath!) };
+        let verdict = await acceptFix(await this.worktreeManager.getCandidate(worktreePath!), deps);
+        for (let attempt = 0; !verdict.accepted && attempt < retries; attempt++) {
+          this.logger.warnLegacy(`acceptance_rejected: issue ${issue.key} attempt ${attempt + 1}: ${verdict.violations.join("; ")}`);
+          await this.worktreeManager.resetWorktree(worktreePath!);
+          const again = await this.worktreeManager.runTirionFix(worktreePath!, issue, verdict.feedback);
+          if (!again) break;
+          verdict = await acceptFix(await this.worktreeManager.getCandidate(worktreePath!), deps);
         }
+        if (!verdict.accepted) {
+          this.logger.warnLegacy(`acceptance_rejected: issue ${issue.key} final: ${verdict.violations.join("; ")}`);
+          await this.worktreeManager.resetWorktree(worktreePath!);
+          throw new Error(`Omega acceptance gate rejected the fix for issue ${issue.key}`);
+        }
+        this.logger.infoLegacy(`acceptance_passed: issue ${issue.key} (small change, real change, tests pass)`);
         state.currentStage = "tests_passed";
         this.checkpointManager.save(state);
       }
@@ -209,7 +222,7 @@ export class FixerAgent {
           issue.line ? `- **Line:** ${issue.line}` : "",
           `- **Severity:** ${issue.severity}`,
           ``,
-          `Automated fix applied by Tirion CLI and verified by local test suite.`,
+          `Fix written by Tirion. Accepted by the Omega acceptance gate: small change, real change, tests pass. Merges only if the SonarQube quality gate passes.`,
         ].join("\n");
 
         const prResult = await this.githubClient.createPullRequest({
