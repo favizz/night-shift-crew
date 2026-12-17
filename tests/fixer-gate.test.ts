@@ -1,11 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { FixerAgent } from '../src/fixer';
-import { Config } from '../src/config';
-import { Logger } from '../src/logger';
-import { SonarQubeClient } from '../src/sonarqube';
-import { GitHubClient } from '../src/github';
-import { GitWorktreeManager } from '../src/worktree';
-import { CheckpointManager } from '../src/checkpoint';
+import { FixerAgent } from '../src/fixer.js';
+import { Config } from '../src/config.js';
+import { Logger } from '../src/logger.js';
+import { SonarQubeClient } from '../src/sonarqube.js';
+import { GitHubClient } from '../src/github.js';
+import { GitWorktreeManager } from '../src/worktree.js';
+import { CheckpointManager } from '../src/checkpoint.js';
 
 describe('FixerAgent Gate', () => {
   let fixer: FixerAgent;

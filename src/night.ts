@@ -5,10 +5,10 @@ import {
   type OmegaDurableTaskSchedulePlan,
   type OmegaDurableTaskDueRunQueueContext,
 } from "@future-agi/omega-core/dist/durable-task";
-import os from "os";
-import path from "path";
+import * as os from "os";
+import * as path from "path";
 import { spawnSync } from "child_process";
-import fs from "fs";
+import * as fs from "fs";
 import { acquireLock, releaseLock } from "./lock.js";
 
 interface Target {

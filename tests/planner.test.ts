@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
-import { PlannerAgent } from '../src/planner';
-import { Config } from '../src/config';
-import { Logger } from '../src/logger';
+import { PlannerAgent } from '../src/planner.js';
+import { Config } from '../src/config.js';
+import { Logger } from '../src/logger.js';
 import fs from 'fs';
 
 describe('PlannerAgent', () => {

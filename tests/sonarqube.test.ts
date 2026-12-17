@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { SonarQubeClient } from '../src/sonarqube';
-import { Config } from '../src/config';
-import { Logger } from '../src/logger';
+import { SonarQubeClient } from '../src/sonarqube.js';
+import { Config } from '../src/config.js';
+import { Logger } from '../src/logger.js';
 
 describe('SonarQubeClient', () => {
   let client: SonarQubeClient;

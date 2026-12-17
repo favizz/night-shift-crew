@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { isNoOpDiff } from '../src/noop';
+import { isNoOpDiff } from '../src/noop.js';
 
 describe('isNoOpDiff', () => {
   it('returns true for a diff adding condition, comment, and closing brace', () => {

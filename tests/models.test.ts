@@ -7,7 +7,7 @@ import {
   nextQuotaReset,
   isQuotaError,
   ModelChain,
-} from "../src/models";
+} from "../src/models.js";
 
 describe("models", () => {
   let tmpDir: string;
