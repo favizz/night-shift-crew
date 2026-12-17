@@ -79,7 +79,7 @@ export class NightScheduler {
     } else {
       night = this.createNewNight(nightJsonPath);
     }
-    process.env.RUN_LOG_FILE = night.runLogFile;
+    if (night.runLogFile) process.env.RUN_LOG_FILE = night.runLogFile;
 
     const schedulesPath = path.join(this.options.stateDir, "schedules.json");
     const queuePath = path.join(this.options.stateDir, "night-queue.json");
@@ -126,8 +126,20 @@ export class NightScheduler {
       const pending = currentQueue.filter(e => e.status === "queued" || e.status === "running");
 
       if (pending.length === 0) {
-        // If nothing is pending, break to allow sleep and next iteration or end
-        break;
+        const endMs = new Date(night.endsAt).getTime();
+        let nextMs = endMs;
+        const sched = fs.existsSync(schedulesPath)
+          ? (JSON.parse(fs.readFileSync(schedulesPath, "utf-8")) as Record<string, ScheduleState>)
+          : {};
+        for (const t of this.options.targets) {
+          const last = sched[`sweep-${t.name}`]?.lastRunAt;
+          const due = last ? new Date(last).getTime() + this.options.sweepIntervalMs : this.options.now().getTime();
+          if (due < nextMs) nextMs = due;
+        }
+        this.options.log(`idle: next sweep at ${new Date(nextMs).toISOString()}`);
+        const waitMs = Math.max(1000, Math.min(600000, nextMs - this.options.now().getTime()));
+        await this.options.sleep(waitMs);
+        continue;
       }
 
       for (const entry of pending) {
