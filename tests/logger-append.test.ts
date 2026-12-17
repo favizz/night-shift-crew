@@ -47,4 +47,27 @@ describe('Logger append', () => {
     // Third line prevHash equals second line hash
     expect(parsedLines[2].prevHash).toBe(parsedLines[1].hash);
   });
+
+  it('should maintain chain when interleaved processes write', () => {
+    const config = { runsDir: tempDir } as Config;
+    process.env.RUN_LOG_FILE = logFile;
+
+    const loggerA = new Logger(config);
+    loggerA.info('task1', 'step1', 'res1');
+
+    const loggerB = new Logger(config);
+    loggerB.info('task2', 'step2', 'res2');
+    loggerB.info('task2', 'step3', 'res3');
+
+    const loggerA2 = new Logger(config);
+    loggerA2.info('task1', 'step4', 'res4');
+
+    const lines = fs.readFileSync(logFile, 'utf8').trim().split('\n');
+    expect(lines.length).toBe(4);
+
+    const parsedLines = lines.map(line => JSON.parse(line));
+    expect(parsedLines[1].prevHash).toBe(parsedLines[0].hash);
+    expect(parsedLines[2].prevHash).toBe(parsedLines[1].hash);
+    expect(parsedLines[3].prevHash).toBe(parsedLines[2].hash);
+  });
 });

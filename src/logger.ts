@@ -22,6 +22,28 @@ export class Logger {
   private config: Config;
   private lastHash: string = "0".repeat(64);
 
+  private readLastHash(): string | null {
+    if (!fs.existsSync(this.logFilePath)) return null;
+    const stats = fs.statSync(this.logFilePath);
+    const bufferSize = Math.min(stats.size, 65536);
+    const buffer = Buffer.alloc(bufferSize);
+    const fd = fs.openSync(this.logFilePath, 'r');
+    try {
+      fs.readSync(fd, buffer, 0, bufferSize, stats.size - bufferSize);
+    } finally {
+      fs.closeSync(fd);
+    }
+    const lines = buffer.toString('utf8').split('\n');
+    const lastNonEmptyLine = lines.reverse().find(l => l.trim().length > 0);
+    if (!lastNonEmptyLine) return null;
+    try {
+      const parsed = JSON.parse(lastNonEmptyLine);
+      return parsed.hash || null;
+    } catch (e) {
+      return null;
+    }
+  }
+
   constructor(config: Config) {
     this.config = config;
 
@@ -57,6 +79,9 @@ export class Logger {
   }
 
   public log(agent: string, task: string, step: string, result: unknown, durationMs: number = 0, model: string = "unknown"): void {
+    const fileHash = this.readLastHash();
+    if (fileHash) this.lastHash = fileHash;
+
     const now = new Date();
     const tzOffset = now.getTimezoneOffset() * 60000;
     const ts = new Date(now.getTime() - tzOffset).toISOString().replace("Z", "") + 
