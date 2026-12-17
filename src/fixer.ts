@@ -55,17 +55,22 @@ export class FixerAgent {
       await this.worktreeManager.removeWorktree(state.currentWorktreePath, state.currentBranch!);
     }
 
+    state.waitingIssueKeys = state.waitingIssueKeys || [];
+    state.completedIssueKeys = state.completedIssueKeys || [];
+    state.failedIssueKeys = state.failedIssueKeys || [];
+
     if (outcome === "merged") {
       state.completedIssueKeys.push(issueKey);
+      state.currentStage = null;
     } else if (outcome === "needs_approval") {
-      state.waitingIssueKeys = state.waitingIssueKeys || [];
       state.waitingIssueKeys.push(issueKey);
+      state.currentStage = "needs_approval";
     } else {
       state.failedIssueKeys.push(issueKey);
+      state.currentStage = `skipped:${reason}` as any;
     }
 
     state.currentIssue = null;
-    state.currentStage = null;
     state.currentWorktreePath = undefined;
     state.currentBranch = undefined;
     state.currentPr = null;
@@ -260,6 +265,7 @@ export class FixerAgent {
         } else if (mergeMode === "auto-safe" && !this.allowlist.includes(issue.rule)) {
             await this.githubClient.addLabel(prNumber!, "needs-approval");
             await this.finishIssue(state, issue.key, "needs_approval", `rule ${issue.rule} not in allowlist`);
+            return false;
         } else {
             mergeResult = await this.githubClient.mergePullRequest(
                 prNumber!,
@@ -269,6 +275,7 @@ export class FixerAgent {
                 this.logger.warnLegacy(`merge_failed: Could not automatically merge PR #${prNumber}`);
                 await this.githubClient.addLabel(prNumber!, "needs-human");
                 await this.finishIssue(state, issue.key, "skipped", "merge_failed");
+                return false;
             } else {
                 await this.finishIssue(state, issue.key, "merged", "successfully merged");
                 
@@ -279,32 +286,12 @@ export class FixerAgent {
                   this.config.gatePollMs ?? 30000
                 );
                 this.logger.infoLegacy(resolved ? "verified_resolved" : "not_resolved");
+                return true;
             }
         }
       }
       
-      // 8. Clean up and mark completed
-      if (
-        (state.currentStage as any) === "needs_approval" || 
-        state.currentStage === "skipped:merge_failed"
-      ) {
-          return false;
-      }
-      
-      if (worktreePath) {
-        await this.worktreeManager.removeWorktree(worktreePath, branchName);
-      }
-
-      state.completedIssueKeys.push(issue.key);
-      state.currentIssue = null;
-      state.currentStage = null;
-      state.currentWorktreePath = undefined;
-      state.currentBranch = undefined;
-      state.currentPr = null;
-      this.checkpointManager.save(state);
-
-      this.logger.infoLegacy(`Fixer Agent: Issue ${issue.key} successfully fixed and merged.`);
-      return true;
+      return false;
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       this.logger.errorLegacy(`Fixer Agent: Failed processing issue ${issue.key}: ${msg}`);
