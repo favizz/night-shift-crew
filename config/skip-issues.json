@@ -1,0 +1,1 @@
+{"skip":[{"key":"AaKATnj-rckYdSZ63R4t","reason":"S6544 fix on RecordService.ts was merged (PR #3) and reverted by the maintainer in 9c65924: removing the awaits causes a race in the OAuth2 flow. A second try (PR #5) failed the quality gate. Do not retry."}]}

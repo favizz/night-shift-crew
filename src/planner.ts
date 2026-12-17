@@ -1,3 +1,4 @@
+import fs from "fs";
 import { Config } from "./config.js";
 import { Logger } from "./logger.js";
 import { getFilePathFromComponent } from "./sonar-path.js";
@@ -46,6 +47,26 @@ export class PlannerAgent {
     } else {
       fetchedIssues = await this.sonarClient.fetchOpenCodeSmells();
     }
+
+    // Filter out issues in the skip list
+    let skipConfig: { skip: Array<{ key: string; reason: string }> } = { skip: [] };
+    try {
+      if (fs.existsSync("./config/skip-issues.json")) {
+        skipConfig = JSON.parse(fs.readFileSync("./config/skip-issues.json", "utf-8"));
+      }
+    } catch (e) {
+      this.logger.warnLegacy(`Failed to load skip-issues.json: ${e}`);
+    }
+    const skippedKeys = new Set(skipConfig.skip.map((s) => s.key));
+    const skipReasons = new Map(skipConfig.skip.map((s) => [s.key, s.reason]));
+
+    fetchedIssues = fetchedIssues.filter((issue) => {
+      if (skippedKeys.has(issue.key)) {
+        this.logger.infoLegacy(`skipped_issue: ${issue.key} reason=${skipReasons.get(issue.key)}`);
+        return false;
+      }
+      return true;
+    });
 
     // Filter out already completed or previously failed issues
     const completedSet = new Set(currentState.completedIssueKeys);
