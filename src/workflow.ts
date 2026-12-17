@@ -47,7 +47,7 @@ export class OmegaSonarWorkflow {
 
     const sonarClient = new SonarQubeClient(this.config, this.logger);
     const githubClient = new GitHubClient(this.config, this.logger);
-    this.checkpointManager = new CheckpointManager(this.config.targetRepoPath, this.logger);
+    this.checkpointManager = new CheckpointManager(this.config.stateDir, this.logger);
 
     const worktreeManager = new GitWorktreeManager(
       this.config,

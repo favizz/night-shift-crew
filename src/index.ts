@@ -13,7 +13,7 @@ async function main() {
   logger.infoLegacy(`SonarQube project: ${config.sonarProjectKey}`);
   logger.infoLegacy(`GitHub repository: ${config.repoFullName}`);
 
-  const checkpointManager = new CheckpointManager(config.targetRepoPath, logger);
+  const checkpointManager = new CheckpointManager(config.stateDir, logger);
 
   if (args.includes("--reset")) {
     logger.infoLegacy("Resetting checkpoint file as requested...");
