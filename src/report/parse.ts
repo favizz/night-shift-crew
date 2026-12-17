@@ -25,6 +25,7 @@ export interface NightSummary {
   idleLines: number;
   modelEvents: { ts: string; kind: "use" | "exhausted" | "none"; text: string }[];
   rejections: { ts: string; target: string; key?: string; text: string }[]; // "Fix too large", "rejected_no_op", "Tests failed"
+  acceptancePassed?: number;
   restarts: { ts: string; text: string }[]; // stale_lock, killed_orphan, sweep_resume, night_resume, already_merged, worktree_reset
   skippedRules: { rule: string; count: number; reason: string; target: string }[];
   skippedIssues: { key: string; reason: string }[];
@@ -38,6 +39,7 @@ export function parseNightLog(text: string): NightSummary {
     idleLines: 0,
     modelEvents: [],
     rejections: [],
+    acceptancePassed: 0,
     restarts: [],
     skippedRules: [],
     skippedIssues: [],
@@ -165,6 +167,13 @@ export function parseNightLog(text: string): NightSummary {
       if (issue) issue.verified = result === "verified_resolved";
     } else if (result.startsWith("Fix too large:") || result.startsWith("rejected_no_op:") || result.startsWith("Tests failed with exit code")) {
       summary.rejections.push({ ts, target: currentTarget, key: currentIssue?.key, text: result.substring(0, 200) });
+    } else if (result.startsWith("acceptance_rejected:")) {
+      const rejectionText = result.substring("acceptance_rejected: ".length);
+      const keyMatch = result.match(/issue\s+(\S+)/);
+      const key = keyMatch ? keyMatch[1] : currentIssue?.key;
+      summary.rejections.push({ ts, target: currentTarget, key, text: rejectionText });
+    } else if (result.startsWith("acceptance_passed:")) {
+      summary.acceptancePassed = (summary.acceptancePassed || 0) + 1;
     } else if (result.startsWith("stale_lock:") || result.startsWith("killed_orphan:") || result.startsWith("already_merged:") || result.startsWith("worktree_reset:")) {
       summary.restarts.push({ ts, text: result });
     } else if (result.startsWith("skipped_rule:")) {
