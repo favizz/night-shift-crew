@@ -33,11 +33,13 @@ describe("NightScheduler", () => {
     });
 
     await scheduler.run(true);
-
+    
     expect(sweepCalls).toEqual(["t1", "t2"]); // First tick
-    // After 30 min, next tick
+    
+    // Simulate tick 2
     now = new Date("2025-01-01T00:30:00Z");
     await scheduler.run(false);
+    
     expect(sweepCalls).toEqual(["t1", "t2", "t1", "t2"]);
     
     const queue = JSON.parse(fs.readFileSync(path.join(stateDir, "night-queue.json"), "utf-8"));

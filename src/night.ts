@@ -4,11 +4,12 @@ import {
   type OmegaDurableTaskDueRunQueuePort,
   type OmegaDurableTaskSchedulePlan,
   type OmegaDurableTaskDueRunQueueContext,
-} from "@future-agi/omega-core/dist/durable-task";
+} from "@future-agi/omega-core";
 import * as os from "os";
 import * as path from "path";
-import { spawnSync } from "child_process";
+import { spawn } from "child_process";
 import * as fs from "fs";
+import { nextRunLogPath, Logger } from "./logger.js";
 import { acquireLock, releaseLock } from "./lock.js";
 
 interface Target {
@@ -35,6 +36,7 @@ interface QueueEntry {
   status: "queued" | "running" | "done" | "failed";
   queuedAt: string;
   finishedAt?: string;
+  dueAt: string;
 }
 
 export class NightScheduler {
@@ -56,7 +58,7 @@ export class NightScheduler {
     const lockFile = path.join(this.options.stateDir, "night.lock");
     const lock = acquireLock(lockFile);
     if (!lock.ok) {
-      this.options.log("lock_held");
+      this.options.log(`lock_held: ${lockFile}`);
       return;
     }
     process.on("exit", () => releaseLock(lockFile));
@@ -66,7 +68,7 @@ export class NightScheduler {
       fs.unlinkSync(nightJsonPath);
     }
 
-    let night: NightConfig;
+    let night: NightConfig & { runLogFile: string };
     if (fs.existsSync(nightJsonPath)) {
       night = JSON.parse(fs.readFileSync(nightJsonPath, "utf-8"));
       if (new Date(night.endsAt) > this.options.now()) {
@@ -77,6 +79,7 @@ export class NightScheduler {
     } else {
       night = this.createNewNight(nightJsonPath);
     }
+    process.env.RUN_LOG_FILE = night.runLogFile;
 
     const schedulesPath = path.join(this.options.stateDir, "schedules.json");
     const queuePath = path.join(this.options.stateDir, "night-queue.json");
@@ -100,9 +103,10 @@ export class NightScheduler {
           if (queue.some((q) => q.key === ctx.scheduleRunKey)) return false;
           queue.push({
             key: ctx.scheduleRunKey,
-            target: plan.scheduleId.replace("sweep-", ""),
+            target: plan.scheduleId.slice("sweep-".length),
             status: "queued",
             queuedAt: this.options.now().toISOString(),
+            dueAt: plan.dueState.nextRunAt ?? this.options.now().toISOString(),
           });
           this.saveAtomic(queuePath, queue);
           return true;
@@ -117,47 +121,29 @@ export class NightScheduler {
 
       this.options.log(`schedule_tick: queued=${receipt.counts.queued} alreadyQueued=${receipt.counts.alreadyQueued}`);
 
-      let drained = false;
-      const currentQueue = JSON.parse(fs.readFileSync(queuePath, "utf-8")) as QueueEntry[];
-      for (const entry of currentQueue) {
-        if (entry.status === "running" || entry.status === "queued") {
-          if (entry.status === "running") this.options.log(`sweep_resume: ${entry.key}`);
-          entry.status = "running";
-          this.saveAtomic(queuePath, currentQueue);
-          this.options.log(`sweep_start: ${entry.target}`);
-          
-          const target = this.options.targets.find((t) => t.name === entry.target)!;
-          const code = await this.options.runSweep(target);
-          
-          entry.status = code === 0 ? "done" : "failed";
-          entry.finishedAt = this.options.now().toISOString();
-          this.saveAtomic(queuePath, currentQueue);
-          
-          const updatedSchedules = JSON.parse(fs.readFileSync(schedulesPath, "utf-8")) as Record<string, ScheduleState>;
-          updatedSchedules[`sweep-${entry.target}`] = { lastRunAt: this.options.now().toISOString() };
-          this.saveAtomic(schedulesPath, updatedSchedules);
-          
-          this.options.log(`sweep_end: ${entry.target} exit=${code}`);
-          drained = true;
-          if (this.options.now() >= new Date(night.endsAt)) break;
-        }
+      // Re-read queue for processing
+      const currentQueue = JSON.parse(fs.existsSync(queuePath) ? fs.readFileSync(queuePath, "utf-8") : "[]") as QueueEntry[];
+      const pending = currentQueue.filter(e => e.status === "queued" || e.status === "running");
+
+      if (pending.length === 0) {
+        // If nothing is pending, break to allow sleep and next iteration or end
+        break;
       }
 
-      if (!drained) {
-        const updatedSchedules = JSON.parse(fs.existsSync(schedulesPath) ? fs.readFileSync(schedulesPath, "utf-8") : "{}") as Record<string, ScheduleState>;
-        let nextSweepTime = new Date(night.endsAt);
-        for (const t of this.options.targets) {
-          const last = updatedSchedules[`sweep-${t.name}`]?.lastRunAt;
-          if (last) {
-            const next = new Date(new Date(last).getTime() + this.options.sweepIntervalMs);
-            if (next < nextSweepTime) nextSweepTime = next;
-          } else {
-            nextSweepTime = this.options.now();
-            break;
-          }
-        }
-        this.options.log(`idle: next sweep at ${nextSweepTime.toISOString()}`);
-        await this.options.sleep(Math.max(1000, Math.min(10 * 60 * 1000, nextSweepTime.getTime() - this.options.now().getTime())));
+      for (const entry of pending) {
+        if (this.options.now() >= new Date(night.endsAt)) break;
+        if (entry.status === "running") this.options.log(`sweep_resume: ${entry.key}`);
+        
+        this.setStatus(queuePath, entry.key, "running");
+        this.options.log(`sweep_start: ${entry.target}`);
+        
+        const target = this.options.targets.find((t) => t.name === entry.target);
+        const code = target ? await this.options.runSweep(target) : 1;
+        
+        this.setStatus(queuePath, entry.key, code === 0 ? "done" : "failed", this.options.now().toISOString());
+        this.setLastRunAt(schedulesPath, `sweep-${entry.target}`, entry.dueAt);
+        
+        this.options.log(`sweep_end: ${entry.target} exit=${code}`);
       }
     }
 
@@ -167,10 +153,27 @@ export class NightScheduler {
     this.options.log(`night_end: ${done} sweeps done, ${failed} failed`);
   }
 
-  private createNewNight(path: string): NightConfig {
+  private setStatus(queuePath: string, key: string, status: QueueEntry["status"], finishedAt?: string) {
+    const queue = JSON.parse(fs.readFileSync(queuePath, "utf-8")) as QueueEntry[];
+    const entry = queue.find(e => e.key === key);
+    if (entry) {
+      entry.status = status;
+      if (finishedAt) entry.finishedAt = finishedAt;
+      this.saveAtomic(queuePath, queue);
+    }
+  }
+
+  private setLastRunAt(schedulesPath: string, key: string, lastRunAt: string) {
+    const schedules = JSON.parse(fs.existsSync(schedulesPath) ? fs.readFileSync(schedulesPath, "utf-8") : "{}") as Record<string, ScheduleState>;
+    schedules[key] = { lastRunAt };
+    this.saveAtomic(schedulesPath, schedules);
+  }
+
+  private createNewNight(filePath: string): NightConfig & { runLogFile: string } {
     const endsAt = new Date(this.options.now().getTime() + this.options.hours * 60 * 60 * 1000).toISOString();
-    const night = { startedAt: this.options.now().toISOString(), endsAt };
-    this.saveAtomic(path, night);
+    const runLogFile = nextRunLogPath(path.join(process.cwd(), "runs"));
+    const night = { startedAt: this.options.now().toISOString(), endsAt, runLogFile };
+    this.saveAtomic(filePath, night);
     this.options.log(`night_start: window ends ${endsAt}`);
     return night;
   }
@@ -195,25 +198,59 @@ async function runSweep(target: Target): Promise<number> {
     STATE_DIR: path.join(stateDir, target.name),
     MODELS_STATE_FILE: path.join(stateDir, "models.json"),
   };
-  const result = spawnSync(process.execPath, [
-    "node_modules/tsx/dist/cli.mjs",
-    "src/index.ts",
-    "--sweep",
-    "--max-issues",
-    String(process.env.MAX_ISSUES_PER_SWEEP || 3),
-  ], {
-    cwd: process.cwd(),
-    stdio: "inherit",
-    env,
+  return new Promise((resolve) => {
+    const cp = spawn(process.execPath, [
+      "node_modules/tsx/dist/cli.mjs",
+      "src/index.ts",
+      "--sweep",
+      "--max-issues",
+      String(process.env.MAX_ISSUES_PER_SWEEP || 3),
+    ], {
+      cwd: process.cwd(),
+      stdio: "inherit",
+      env,
+    });
+    cp.on("exit", (code) => resolve(code ?? 1));
   });
-  return result.status ?? 1;
 }
 
 if (process.env.NODE_ENV !== "test") {
   const args = process.argv.slice(2);
   const targets = JSON.parse(fs.readFileSync("config/targets.json", "utf-8"));
+  
+  const stateDir = process.env.STATE_DIR || "./state";
+  const nightJsonPath = path.join(stateDir, "night.json");
+  let runLogFile = "";
+  if (!args.includes("--new-night") && fs.existsSync(nightJsonPath)) {
+    const night = JSON.parse(fs.readFileSync(nightJsonPath, "utf-8"));
+    if (new Date(night.endsAt) > new Date()) {
+      runLogFile = night.runLogFile;
+    }
+  }
+  if (!runLogFile) {
+    runLogFile = nextRunLogPath(path.join(process.cwd(), "runs"));
+  }
+  process.env.RUN_LOG_FILE = runLogFile;
+
+  const logger = new Logger({ 
+    runsDir: path.join(process.cwd(), "runs"),
+    geminiApiKey: "",
+    sonarToken: "",
+    githubToken: "",
+    sonarHostUrl: "",
+    sonarProjectKey: "",
+    repoFullName: "",
+    targetRepoPath: "",
+    stateDir: "",
+    gateTimeoutMs: 0,
+    gatePollMs: 0,
+    baseBranch: "",
+    testCommand: "",
+    maxDiffLines: 0
+  });
+
   const scheduler = new NightScheduler({
-    stateDir: process.env.STATE_DIR || "./state",
+    stateDir,
     targets,
     hours: Number(args.includes("--hours") ? args[args.indexOf("--hours") + 1] : 6),
     sweepIntervalMs: Number(process.env.SWEEP_INTERVAL_MS || 1800000),
@@ -221,7 +258,10 @@ if (process.env.NODE_ENV !== "test") {
     now: () => new Date(),
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     runSweep,
-    log: (msg) => console.log(`${new Date().toISOString()} ${msg}`),
+    log: (msg) => {
+      logger.log("night-scheduler", "-", msg.split(":")[0], msg, 0, "-");
+      console.log(`${new Date().toISOString()} ${msg}`);
+    },
   });
   scheduler.run(args.includes("--new-night")).catch(console.error);
 }
