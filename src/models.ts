@@ -28,7 +28,7 @@ export function nextQuotaReset(now: Date): Date {
 }
 
 export function isQuotaError(text: string): boolean {
-  return /RESOURCE_EXHAUSTED|exceeded your current quota|requests per day/i.test(
+  return /RESOURCE_EXHAUSTED|exceeded your current quota|requests per day|insufficient_quota|credit balance is too low/i.test(
     text
   );
 }

@@ -36,6 +36,8 @@ describe("models", () => {
     expect(isQuotaError("Quota exceeded ... requests per day")).toBe(true);
     expect(isQuotaError("RESOURCE_EXHAUSTED: limit reached")).toBe(true);
     expect(isQuotaError("exceeded your current quota")).toBe(true);
+    expect(isQuotaError("insufficient_quota")).toBe(true);
+    expect(isQuotaError("credit balance is too low")).toBe(true);
     expect(isQuotaError("tests failed")).toBe(false);
   });
 

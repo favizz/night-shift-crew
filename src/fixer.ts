@@ -179,7 +179,7 @@ export class FixerAgent {
       if (state.currentStage === "worktree_created") {
         const tirionSuccess = await this.worktreeManager.runTirionFix(worktreePath, issue);
         if (!tirionSuccess) {
-          throw new Error(`Tirion CLI failed to fix issue ${issue.key}`);
+          throw new Error(`No acceptable fix for issue ${issue.key}: Tirion failed, or its change was too large or a no-op (see the line above)`);
         }
         state.currentStage = "tirion_ran";
         this.checkpointManager.save(state);

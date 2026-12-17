@@ -129,6 +129,7 @@ export class GitWorktreeManager {
   }
 
   public async runTirionFix(worktreePath: string, issue: SonarIssue, extraTask?: string): Promise<boolean> {
+    const provider = process.env.MODEL_PROVIDER || "google";
     let attempts = 0;
     while (attempts < 10) {
       const model = this.modelChain.current();
@@ -140,7 +141,7 @@ export class GitWorktreeManager {
       }
 
       attempts++;
-      this.logger.infoLegacy(`model_use: ${model} for issue ${issue.key}`);
+      this.logger.infoLegacy(`model_use: ${provider}/${model} for issue ${issue.key}`);
 
       const task = [
         `Fix only this one SonarQube issue at ${this.issueFilePath(issue)}:${issue.line}.`,
@@ -163,14 +164,14 @@ export class GitWorktreeManager {
         name: "Tirion fixer",
         command: process.env.TIRION_BIN ?? `${process.env.HOME}/.local/bin/tirion`,
         args: [
-          "--build-provider-profile", "google",
+          "--build-provider-profile", provider,
           "--build-base-model", model,
           "--prompt", "-", "--format", "result-json", "--timeout", "600", "--access", "workspace", "-C", worktreePath
         ],
         env: {
           HOME: process.env.HOME || "",
           PATH: process.env.PATH || "",
-          TIRION_BUILD_PROVIDER_PROFILE: "google",
+          TIRION_BUILD_PROVIDER_PROFILE: provider,
           TIRION_BUILD_BASE_MODEL: model,
           SONAR_TOKEN: this.config.sonarToken,
           CI: "true",
