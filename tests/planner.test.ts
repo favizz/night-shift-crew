@@ -35,4 +35,20 @@ describe('PlannerAgent', () => {
     expect(state.queue.map((i: any) => i.key)).toContain('ISSUE-2');
     expect(mockLogger.infoLegacy).toHaveBeenCalledWith(expect.stringContaining('skipped_issue: ISSUE-1'));
   });
+
+  it('should not queue an issue whose key is in waitingIssueKeys', async () => {
+    const mockLogger = { infoLegacy: vi.fn(), log: vi.fn() } as unknown as Logger;
+    const planner = new PlannerAgent(
+        {} as Config,
+        mockLogger,
+        { fetchOpenCodeSmells: vi.fn().mockResolvedValue([{ key: 'ISSUE-WAIT' }, { key: 'ISSUE-OTHER' }]) } as any,
+        { save: vi.fn() } as any
+    );
+
+    const state = { completedIssueKeys: [], failedIssueKeys: [], waitingIssueKeys: ['ISSUE-WAIT'] } as any;
+    await planner.plan(state);
+
+    expect(state.queue.map((i: any) => i.key)).not.toContain('ISSUE-WAIT');
+    expect(state.queue.map((i: any) => i.key)).toContain('ISSUE-OTHER');
+  });
 });

@@ -68,7 +68,7 @@ export class GitWorktreeManager {
     this.runner = runner;
     this.modelChain = new ModelChain(
       process.env.MODEL_CHAIN ? process.env.MODEL_CHAIN.split(",").map(s => s.trim()).filter(Boolean) : DEFAULT_MODEL_CHAIN,
-      path.join(config.stateDir, "models.json")
+      process.env.MODELS_STATE_FILE || path.join(config.stateDir, "models.json")
     );
     this.baseWorktreeDir =
       customWorktreeDir || path.join(config.targetRepoPath, ".worktrees");

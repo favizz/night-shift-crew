@@ -57,6 +57,15 @@ async function main() {
 
   const checkpointManager = new CheckpointManager(config.stateDir, logger);
 
+  if (args.includes("--sweep")) {
+    let state = checkpointManager.load();
+    if (state && state.phase === "completed") {
+      state.phase = "planning";
+      checkpointManager.save(state);
+      logger.infoLegacy("sweep: previous sweep completed, re-planning from SonarQube");
+    }
+  }
+
   if (args.includes("--reset")) {
     logger.infoLegacy("Resetting checkpoint file as requested...");
     const state = checkpointManager.createInitialState();
