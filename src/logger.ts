@@ -3,6 +3,20 @@ import fs from "fs";
 import path from "path";
 import { Config, redactSecrets } from "./config.js";
 
+export function nextRunLogPath(runsDir: string, now: Date = new Date()): string {
+  const fileDate = now.getFullYear() + "-" +
+    (now.getMonth() + 1).toString().padStart(2, '0') + "-" +
+    now.getDate().toString().padStart(2, '0');
+
+  const existingRuns = fs.existsSync(runsDir) ? fs.readdirSync(runsDir)
+    .filter(f => f.startsWith(`${fileDate}-run-`))
+    .map(f => Number.parseInt(f.split("-run-")[1].split(".")[0], 10))
+    .sort((a, b) => b - a) : [];
+
+  const n = (existingRuns[0] || 0) + 1;
+  return path.join(runsDir, `${fileDate}-run-${n}.log`);
+}
+
 export class Logger {
   private logFilePath: string;
   private config: Config;
@@ -11,22 +25,35 @@ export class Logger {
   constructor(config: Config) {
     this.config = config;
 
-    if (!fs.existsSync(config.runsDir)) {
-      fs.mkdirSync(config.runsDir, { recursive: true });
+    if (process.env.RUN_LOG_FILE) {
+      this.logFilePath = process.env.RUN_LOG_FILE;
+      const dir = path.dirname(this.logFilePath);
+      if (!fs.existsSync(dir)) {
+        fs.mkdirSync(dir, { recursive: true });
+      }
+
+      if (fs.existsSync(this.logFilePath)) {
+        const stats = fs.statSync(this.logFilePath);
+        if (stats.size > 0) {
+          const content = fs.readFileSync(this.logFilePath, "utf8");
+          const lines = content.trim().split("\n");
+          const lastLine = lines[lines.length - 1];
+          try {
+            const parsed = JSON.parse(lastLine);
+            if (parsed.hash) {
+              this.lastHash = parsed.hash;
+            }
+          } catch (e) {
+            // Keep default lastHash
+          }
+        }
+      }
+    } else {
+      if (!fs.existsSync(config.runsDir)) {
+        fs.mkdirSync(config.runsDir, { recursive: true });
+      }
+      this.logFilePath = nextRunLogPath(config.runsDir);
     }
-
-    const today = new Date();
-    const fileDate = today.getFullYear() + "-" + 
-                     (today.getMonth() + 1).toString().padStart(2, '0') + "-" + 
-                     today.getDate().toString().padStart(2, '0');
-
-    const existingRuns = fs.readdirSync(config.runsDir)
-      .filter(f => f.startsWith(`${fileDate}-run-`))
-      .map(f => Number.parseInt(f.split("-run-")[1].split(".")[0], 10))
-      .sort((a, b) => b - a);
-    
-    const n = (existingRuns[0] || 0) + 1;
-    this.logFilePath = path.join(config.runsDir, `${fileDate}-run-${n}.log`);
   }
 
   public log(agent: string, task: string, step: string, result: unknown, durationMs: number = 0, model: string = "unknown"): void {
@@ -78,4 +105,3 @@ export class Logger {
   public errorLegacy(message: string): void { this.log("agent-orchestrator", "-", "legacy", message, 0, "unknown"); }
   public debugLegacy(message: string): void { this.log("agent-orchestrator", "-", "legacy", message, 0, "unknown"); }
 }
-
