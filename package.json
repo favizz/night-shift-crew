@@ -10,7 +10,8 @@
     "build": "tsc",
     "typecheck": "tsc --noEmit",
     "test": "tsc --noEmit && vitest run",
-    "verify-log": "tsx src/verify-log.ts"
+    "verify-log": "tsx src/verify-log.ts",
+    "report": "tsx src/report/index.ts"
   },
   "dependencies": {
     "@future-agi/omega-core": "1.4.2",
