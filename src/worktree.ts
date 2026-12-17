@@ -5,6 +5,7 @@ import { promisify } from "util";
 import { CommandSubagentRunner, createShellSubagentProfile, LocalSandbox, InMemoryTraceSink } from "@future-agi/omega-core";
 import { Config, redactSecrets } from "./config.js";
 import { Logger } from "./logger.js";
+import { ModelChain, DEFAULT_MODEL_CHAIN, isQuotaError, nextQuotaReset, NoModelAvailableError } from "./models.js";
 import { SonarIssue } from "./sonarqube.js";
 import { getFilePathFromComponent } from "./sonar-path.js";
 
@@ -53,6 +54,7 @@ export class GitWorktreeManager {
   private logger: Logger;
   private runner: CommandRunner;
   private baseWorktreeDir: string;
+  public modelChain: ModelChain;
 
   constructor(
     config: Config,
@@ -63,6 +65,10 @@ export class GitWorktreeManager {
     this.config = config;
     this.logger = logger;
     this.runner = runner;
+    this.modelChain = new ModelChain(
+      process.env.MODEL_CHAIN ? process.env.MODEL_CHAIN.split(",").map(s => s.trim()).filter(Boolean) : DEFAULT_MODEL_CHAIN,
+      path.join(config.stateDir, "models.json")
+    );
     this.baseWorktreeDir =
       customWorktreeDir || path.join(config.targetRepoPath, ".worktrees");
 
@@ -117,87 +123,114 @@ export class GitWorktreeManager {
   }
 
   public async runTirionFix(worktreePath: string, issue: SonarIssue, extraTask?: string): Promise<boolean> {
-    const task = [
-      `Fix only this one SonarQube issue at ${this.issueFilePath(issue)}:${issue.line}.`,
-      `Edit only lines near line ${issue.line} (within 10 lines).`,
-      `Do not reformat, rename, or touch any other code. Make the smallest possible change.`,
-      `- Rule: ${issue.rule}`,
-      `- Description: ${issue.message}`,
-      extraTask || "",
-      `To check your change, run only: CI=true ${this.config.testCommand} ${this.issueFilePath(issue)}. Never run a command in watch mode.`,
-      `When done, stop.`
-    ]
-      .filter(Boolean)
-      .join("\n");
-
-    this.logger.infoLegacy(`Invoking Omega subagent Tirion fixer on worktree ${worktreePath} for issue ${issue.key}...`);
-
-    const trace = new InMemoryTraceSink();
-    const profile = createShellSubagentProfile({
-      id: "tirion",
-      name: "Tirion fixer",
-      command: process.env.TIRION_BIN ?? `${process.env.HOME}/.local/bin/tirion`,
-      args: ["--prompt", "-", "--format", "result-json", "--timeout", "600", "--access", "workspace", "-C", worktreePath],
-      env: {
-        HOME: process.env.HOME || "",
-        PATH: process.env.PATH || "",
-        TIRION_BUILD_PROVIDER_PROFILE: process.env.TIRION_BUILD_PROVIDER_PROFILE || "",
-        TIRION_BUILD_BASE_MODEL: process.env.TIRION_BUILD_BASE_MODEL || "",
-        SONAR_TOKEN: this.config.sonarToken,
-        CI: "true",
-      },
-      timeoutMs: 900000
-    });
-
-    const runner = new CommandSubagentRunner();
-    const result = await runner.run({
-      task,
-      profile,
-      sandbox: new LocalSandbox({ mode: "local", root: worktreePath, inheritEnv: false }),
-      trace,
-      parent: { agentId: "fixer" }
-    });
-
-    if (result.status !== "succeeded") {
-      this.logger.warnLegacy(`Tirion fixer failed for issue ${issue.key}. Status: ${result.status}`);
-      return false;
-    }
-
-    const diffResult = await this.runner("git", ["diff", "--numstat"], worktreePath);
-    const statusResult = await this.runner("git", ["status", "--porcelain"], worktreePath);
-    const lines = diffResult.stdout.trim().split("\n");
-    const statusLines = statusResult.stdout.trim().split("\n");
-    let added = 0;
-    let removed = 0;
-    
-    let untrackedFiles = 0;
-    for (const line of statusLines) {
-      if (line.startsWith("??")) {
-        untrackedFiles++;
+    let attempts = 0;
+    while (attempts < 10) {
+      const model = this.modelChain.current();
+      if (!model) {
+        const earliest = this.modelChain.earliestReset();
+        const earliestIso = earliest ? earliest.toISOString() : "unknown";
+        this.logger.warnLegacy(`model_none: all models out of quota until ${earliestIso}`);
+        throw new NoModelAvailableError(earliest);
       }
-    }
 
-    let filesChanged = lines.length + untrackedFiles;
-    if (lines.length === 1 && lines[0] === "") filesChanged = untrackedFiles;
+      attempts++;
+      this.logger.infoLegacy(`model_use: ${model} for issue ${issue.key}`);
 
-    for (const line of lines) {
-      const parts = line.split("\t");
-      if (parts.length >= 2) {
-        added += Number.parseInt(parts[0], 10) || 0;
-        removed += Number.parseInt(parts[1], 10) || 0;
+      const task = [
+        `Fix only this one SonarQube issue at ${this.issueFilePath(issue)}:${issue.line}.`,
+        `Edit only lines near line ${issue.line} (within 10 lines).`,
+        `Do not reformat, rename, or touch any other code. Make the smallest possible change.`,
+        `- Rule: ${issue.rule}`,
+        `- Description: ${issue.message}`,
+        extraTask || "",
+        `To check your change, run only: CI=true ${this.config.testCommand} ${this.issueFilePath(issue)}. Never run a command in watch mode.`,
+        `When done, stop.`
+      ]
+        .filter(Boolean)
+        .join("\n");
+
+      this.logger.infoLegacy(`Invoking Omega subagent Tirion fixer on worktree ${worktreePath} for issue ${issue.key}...`);
+
+      const trace = new InMemoryTraceSink();
+      const profile = createShellSubagentProfile({
+        id: "tirion",
+        name: "Tirion fixer",
+        command: process.env.TIRION_BIN ?? `${process.env.HOME}/.local/bin/tirion`,
+        args: [
+          "--build-provider-profile", "google",
+          "--build-base-model", model,
+          "--prompt", "-", "--format", "result-json", "--timeout", "600", "--access", "workspace", "-C", worktreePath
+        ],
+        env: {
+          HOME: process.env.HOME || "",
+          PATH: process.env.PATH || "",
+          TIRION_BUILD_PROVIDER_PROFILE: "google",
+          TIRION_BUILD_BASE_MODEL: model,
+          SONAR_TOKEN: this.config.sonarToken,
+          CI: "true",
+        },
+        timeoutMs: 900000
+      });
+
+      const runner = new CommandSubagentRunner();
+      const result = await runner.run({
+        task,
+        profile,
+        sandbox: new LocalSandbox({ mode: "local", root: worktreePath, inheritEnv: false }),
+        trace,
+        parent: { agentId: "fixer" }
+      });
+
+      if (result.status !== "succeeded") {
+        const errorText = (result.stdout || "") + "\n" + (result.stderr || "");
+        if (isQuotaError(errorText)) {
+          const reset = nextQuotaReset(new Date());
+          this.modelChain.markExhausted(model, reset);
+          this.logger.warnLegacy(`model_exhausted: ${model} until ${reset.toISOString()}`);
+          continue;
+        }
+
+        this.logger.warnLegacy(`Tirion fixer failed for issue ${issue.key}. Status: ${result.status}`);
+        return false;
       }
-    }
 
-    if (added + removed > this.config.maxDiffLines || filesChanged > 1) {
-      this.logger.warnLegacy(`Fix too large: ${added + removed} lines changed in ${filesChanged} files. Reverting.`);
-      await this.runner("git", ["checkout", "--", "."], worktreePath);
-      await this.runner("git", ["clean", "-fd", "-e", "node_modules"], worktreePath);
-      return false;
-    }
+      const diffResult = await this.runner("git", ["diff", "--numstat"], worktreePath);
+      const statusResult = await this.runner("git", ["status", "--porcelain"], worktreePath);
+      const lines = diffResult.stdout.trim().split("\n");
+      const statusLines = statusResult.stdout.trim().split("\n");
+      let added = 0;
+      let removed = 0;
+      
+      let untrackedFiles = 0;
+      for (const line of statusLines) {
+        if (line.startsWith("??")) {
+          untrackedFiles++;
+        }
+      }
 
-    this.logger.infoLegacy(`Tirion fixer completed successfully for issue ${issue.key}.`);
-    this.logger.debugLegacy(`Trace: ${JSON.stringify(trace.events)}`);
-    return true;
+      let filesChanged = lines.length + untrackedFiles;
+      if (lines.length === 1 && lines[0] === "") filesChanged = untrackedFiles;
+
+      for (const line of lines) {
+        const parts = line.split("\t");
+        if (parts.length >= 2) {
+          added += Number.parseInt(parts[0], 10) || 0;
+          removed += Number.parseInt(parts[1], 10) || 0;
+        }
+      }
+
+      if (added + removed > this.config.maxDiffLines || filesChanged > 1) {
+        this.logger.warnLegacy(`Fix too large: ${added + removed} lines changed in ${filesChanged} files. Reverting.`);
+        await this.runner("git", ["checkout", "--", "."], worktreePath);
+        await this.runner("git", ["clean", "-fd", "-e", "node_modules"], worktreePath);
+        return false;
+      }
+
+      this.logger.infoLegacy(`Tirion fixer completed successfully for issue ${issue.key}.`);
+      this.logger.debugLegacy(`Trace: ${JSON.stringify(trace.events)}`);
+      return true;
+    }
+    return false;
   }
 
   public async runTests(worktreePath: string): Promise<boolean> {
