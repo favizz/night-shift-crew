@@ -44,12 +44,12 @@ export function renderMarkdown(s: NightSummary, ctx: RenderContext): string {
     "",
     "## Waiting for you",
     waiting > 0 
-      ? `| Repo | PR | Rule | Severity | Gate |\n|---|---|---|---|---|\n${s.issues.filter(i => i.outcome === "needs_approval").map(i => `| ${i.target} | [#${i.pr?.number}](https://github.com/${i.target}/pull/${i.pr?.number}) | ${i.rule.split("typescript:")[1]} | ${i.severity} | ${i.gate} |`).join("\n")}`
+      ? `| Repo | PR | Rule | Severity | Gate |\n|---|---|---|---|---|\n${s.issues.filter(i => i.outcome === "needs_approval").map(i => `| ${i.target} | [#${i.pr?.number}](${i.pr?.url}) | ${i.rule.split("typescript:")[1]} | ${i.severity} | ${i.gate} |`).join("\n")}`
       : "Nothing is waiting for you.",
     "",
     "## Merged",
     merged > 0
-      ? `| Repo | PR | Rule | Severity | Confirmed fixed by SonarQube |\n|---|---|---|---|---|\n${s.issues.filter(i => i.outcome === "merged").map(i => `| ${i.target} | [#${i.pr?.number}](https://github.com/${i.target}/pull/${i.pr?.number}) | ${i.rule.split("typescript:")[1]} | ${i.severity} | ${i.verified ? "yes" : i.verified === false ? "no" : "not checked"} |`).join("\n")}`
+      ? `| Repo | PR | Rule | Severity | Confirmed fixed by SonarQube |\n|---|---|---|---|---|\n${s.issues.filter(i => i.outcome === "merged").map(i => `| ${i.target} | [#${i.pr?.number}](${i.pr?.url}) | ${i.rule.split("typescript:")[1]} | ${i.severity} | ${i.verified ? "yes" : i.verified === false ? "no" : "not checked"} |`).join("\n")}`
       : "Nothing was merged tonight.",
     "",
     "## What went wrong",

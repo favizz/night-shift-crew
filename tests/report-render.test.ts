@@ -31,9 +31,10 @@ describe("report render", () => {
   it("renders markdown correctly", () => {
     const md = renderMarkdown(summary, ctx);
     expect(md).toContain("## Waiting for you");
-    expect(md).toContain("[#7](");
+    expect(md).toContain("[#7](https://github.com/repo2/pull/7)");
     expect(md).toContain("1 merged, 1 waiting for you, 1 not fixed");
-    expect(md).toContain("Nothing merged without a passing SonarQube quality gate");
+    expect(md).toContain("Nothing merged without a passing SonarQube quality gate.");
+    expect(md).toContain("00:00 WIB");
   });
 
   it("renders html correctly and escapes", () => {
