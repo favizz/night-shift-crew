@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { FixerAgent } from '../src/fixer';
-import { Config } from '../src/config';
-import { Logger } from '../src/logger';
+import { FixerAgent } from '../src/fixer.js';
+import { Config } from '../src/config.js';
+import { Logger } from '../src/logger.js';
 
 describe('FixerAgent Bug Fixes', () => {
   let fixer: FixerAgent;

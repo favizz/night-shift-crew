@@ -2,11 +2,11 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as os from "node:os";
-import { GitWorktreeManager } from "../src/worktree";
-import { Config } from "../src/config";
-import { Logger } from "../src/logger";
-import { NoModelAvailableError } from "../src/models";
-import { SonarIssue } from "../src/sonarqube";
+import { GitWorktreeManager } from "../src/worktree.js";
+import { Config } from "../src/config.js";
+import { Logger } from "../src/logger.js";
+import { NoModelAvailableError } from "../src/models.js";
+import { SonarIssue } from "../src/sonarqube.js";
 
 // Mock @future-agi/omega-core CommandSubagentRunner
 vi.mock("@future-agi/omega-core", async (importOriginal) => {
@@ -96,6 +96,7 @@ describe("model fallback and rotation", () => {
       message: "Fix variable naming",
       severity: "MAJOR",
       line: 1,
+      type: "BUG",
     };
 
     const success = await manager.runTirionFix(worktreePath, issue);
@@ -120,6 +121,7 @@ describe("model fallback and rotation", () => {
       message: "Fix variable naming",
       severity: "MAJOR",
       line: 1,
+      type: "BUG",
     };
 
     // Mark all models in the chain exhausted

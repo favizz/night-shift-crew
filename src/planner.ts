@@ -68,12 +68,13 @@ export class PlannerAgent {
       return true;
     });
 
-    // Filter out already completed or previously failed issues
+    // Filter out already completed, previously failed, or waiting issues
     const completedSet = new Set(currentState.completedIssueKeys);
     const failedSet = new Set(currentState.failedIssueKeys);
+    const waitingSet = new Set(currentState.waitingIssueKeys ?? []);
 
     const filteredIssues = fetchedIssues.filter(
-      (issue) => !completedSet.has(issue.key) && !failedSet.has(issue.key)
+      (issue) => !completedSet.has(issue.key) && !failedSet.has(issue.key) && !waitingSet.has(issue.key)
     );
 
     // Prioritize: non-test files first (by severity), then test files (by severity)
