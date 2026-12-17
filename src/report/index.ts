@@ -106,8 +106,8 @@ async function main() {
           })
       });
       if (!resp.ok) { console.error(`Posting failed: HTTP ${resp.status}`); process.exit(1); }
-      const data = (await resp.json()) as { html_url: unknown };
-      const url = typeof data.html_url === "string" && /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/issues\/\d+$/.test(data.html_url) ? data.html_url : "";
-      console.log(url ? `Posted: ${url}` : "Posted the report issue");
+      const data = (await resp.json()) as { number?: unknown };
+      const issueNumber = Number(data.number);
+      console.log(Number.isSafeInteger(issueNumber) ? `Posted the report as issue #${issueNumber}` : "Posted the report issue");
   }
 }
