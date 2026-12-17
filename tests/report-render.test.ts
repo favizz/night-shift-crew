@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { renderMarkdown, renderHtml, type RenderContext } from "../src/report/render.js";
+import { renderMarkdown, renderHtml, type RenderContext, wib } from "../src/report/render.js";
 import type { NightSummary } from "../src/report/parse.js";
 
 describe("report render", () => {
@@ -29,6 +29,8 @@ describe("report render", () => {
   };
 
   it("renders markdown correctly", () => {
+    expect(wib("2026-12-17T09:00:49.448Z")).toBe("16:00 WIB");
+    expect(wib("2026-12-17T15:45:49.452+07:00")).toBe("15:45 WIB");
     const md = renderMarkdown(summary, ctx);
     expect(md).toContain("## Waiting for you");
     expect(md).toContain("[#7](https://github.com/repo2/pull/7)");

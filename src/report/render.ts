@@ -6,8 +6,13 @@ export interface RenderContext {
   gates: Record<string, string>;
 }
 
+export function wib(ts?: string): string {
+  const t = Date.parse(ts ?? "");
+  return Number.isNaN(t) ? "" : new Date(t + 7 * 3600_000).toISOString().slice(11, 16) + " WIB";
+}
+
 function formatTime(ts: string): string {
-  return `${ts.slice(11, 16)} WIB`;
+  return wib(ts);
 }
 
 function formatDate(ts: string): string {
