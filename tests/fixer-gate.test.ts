@@ -103,12 +103,13 @@ describe('FixerAgent Gate', () => {
   it('should label needs-approval if rule not in allowlist', async () => {
     mockSonarClient.pollQualityGate.mockResolvedValue('OK');
     process.env.MERGE_MODE = 'auto-safe';
-    const state = { currentStage: 'pr_opened', currentPr: { number: 123 }, currentIssue: { key: 'I1', rule: 'rule-unknown', component: 'c', severity: 'MINOR' }, completedIssueKeys: [], failedIssueKeys: [], queue: [], gateRetries: 0 } as any;
+    const state = { currentStage: 'quality_gate_passed', currentPr: { number: 123 }, currentIssue: { key: 'I1', rule: 'rule-unknown', component: 'c', severity: 'MINOR' }, completedIssueKeys: [], failedIssueKeys: [], queue: [], gateRetries: 0 } as any;
     
     await fixer.processNextIssue(state);
     
     expect(mockGithubClient.addLabel).toHaveBeenCalledWith(123, 'needs-approval');
     expect(mockGithubClient.mergePullRequest).not.toHaveBeenCalled();
+    expect(state.waitingIssueKeys).toContain('I1');
   });
 
   it('should mark merge_failed if merge returns false', async () => {

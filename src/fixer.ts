@@ -45,6 +45,40 @@ export class FixerAgent {
     }
   }
 
+  private async finishIssue(
+    state: WorkflowCheckpointState,
+    issueKey: string,
+    outcome: "merged" | "needs_approval" | "skipped",
+    reason: string
+  ) {
+    if (state.currentWorktreePath) {
+      await this.worktreeManager.removeWorktree(state.currentWorktreePath, state.currentBranch!);
+    }
+
+    state.waitingIssueKeys = state.waitingIssueKeys || [];
+    state.completedIssueKeys = state.completedIssueKeys || [];
+    state.failedIssueKeys = state.failedIssueKeys || [];
+
+    if (outcome === "merged") {
+      state.completedIssueKeys.push(issueKey);
+      state.currentStage = null;
+    } else if (outcome === "needs_approval") {
+      state.waitingIssueKeys.push(issueKey);
+      state.currentStage = "needs_approval";
+    } else {
+      state.failedIssueKeys.push(issueKey);
+      state.currentStage = `skipped:${reason}` as any;
+    }
+
+    state.currentIssue = null;
+    state.currentWorktreePath = undefined;
+    state.currentBranch = undefined;
+    state.currentPr = null;
+    this.checkpointManager.save(state);
+
+    this.logger.infoLegacy(`issue_done: ${issueKey} outcome=${outcome} reason=${reason}`);
+  }
+
   public async fixAll(
     currentState: WorkflowCheckpointState,
     options?: FixerOptions
@@ -65,7 +99,7 @@ export class FixerAgent {
     if (currentState.queue.length === 0 && !currentState.currentIssue) {
       currentState.phase = "completed";
       this.logger.infoLegacy(
-        `Fixer Agent: All issues processed. Completed: ${currentState.completedIssueKeys.length}, Failed: ${currentState.failedIssueKeys.length}`
+        `Fixer Agent: All issues processed. Completed: ${currentState.completedIssueKeys.length}, Failed: ${currentState.failedIssueKeys.length}, Waiting: ${currentState.waitingIssueKeys?.length ?? 0}`
       );
     }
 
@@ -80,6 +114,19 @@ export class FixerAgent {
       state.currentIssue = state.queue.shift()!;
       state.currentStage = "queued";
       this.checkpointManager.save(state);
+    } else {
+      if (
+        state.currentStage &&
+        (state.currentStage.startsWith("skipped:") || state.currentStage === "needs_approval")
+      ) {
+        await this.finishIssue(
+          state,
+          state.currentIssue.key,
+          state.currentStage === "needs_approval" ? "needs_approval" : "skipped",
+          "resumed after restart"
+        );
+        return false;
+      }
     }
 
     const issue = state.currentIssue;
@@ -175,15 +222,13 @@ export class FixerAgent {
             this.checkpointManager.save(state);
           } else if (qgStatus === "TIMEOUT") {
             await this.githubClient.addLabel(prNumber!, "needs-human");
-            state.currentStage = "skipped:gate_timeout";
-            this.checkpointManager.save(state);
+            await this.finishIssue(state, issue.key, "skipped", "gate_timeout");
             return false;
           } else if (qgStatus === "ERROR") {
             if (state.gateRetries >= 1) {
               await this.githubClient.closePullRequest(prNumber!);
               await this.githubClient.addLabel(prNumber!, "needs-human");
-              state.currentStage = "skipped:gate_failed";
-              this.checkpointManager.save(state);
+              await this.finishIssue(state, issue.key, "skipped", "gate_failed");
               return false;
             } else {
               state.gateRetries++;
@@ -216,12 +261,11 @@ export class FixerAgent {
         let mergeResult = false;
         if (mergeMode === "off") {
             await this.githubClient.addLabel(prNumber!, "needs-approval");
-            state.currentStage = "needs_approval";
-            this.logger.infoLegacy(`needs_approval: PR #${prNumber} merge_mode off`);
+            await this.finishIssue(state, issue.key, "needs_approval", "merge_mode off");
         } else if (mergeMode === "auto-safe" && !this.allowlist.includes(issue.rule)) {
             await this.githubClient.addLabel(prNumber!, "needs-approval");
-            state.currentStage = "needs_approval";
-            this.logger.infoLegacy(`needs_approval: PR #${prNumber} rule ${issue.rule} not in allowlist`);
+            await this.finishIssue(state, issue.key, "needs_approval", `rule ${issue.rule} not in allowlist`);
+            return false;
         } else {
             mergeResult = await this.githubClient.mergePullRequest(
                 prNumber!,
@@ -230,10 +274,10 @@ export class FixerAgent {
             if (!mergeResult) {
                 this.logger.warnLegacy(`merge_failed: Could not automatically merge PR #${prNumber}`);
                 await this.githubClient.addLabel(prNumber!, "needs-human");
-                state.currentStage = "skipped:merge_failed";
+                await this.finishIssue(state, issue.key, "skipped", "merge_failed");
+                return false;
             } else {
-                state.currentStage = "pr_merged";
-                this.logger.infoLegacy(`merged: PR #${prNumber} successfully merged`);
+                await this.finishIssue(state, issue.key, "merged", "successfully merged");
                 
                 const resolved = await this.sonarClient.waitIssueResolved(
                   issue.key, 
@@ -242,30 +286,12 @@ export class FixerAgent {
                   this.config.gatePollMs ?? 30000
                 );
                 this.logger.infoLegacy(resolved ? "verified_resolved" : "not_resolved");
+                return true;
             }
         }
-        this.checkpointManager.save(state);
       }
       
-      // 8. Clean up and mark completed
-      if (state.currentStage === "needs_approval" || state.currentStage === "skipped:merge_failed") {
-          return false;
-      }
-      
-      if (worktreePath) {
-        await this.worktreeManager.removeWorktree(worktreePath, branchName);
-      }
-
-      state.completedIssueKeys.push(issue.key);
-      state.currentIssue = null;
-      state.currentStage = null;
-      state.currentWorktreePath = undefined;
-      state.currentBranch = undefined;
-      state.currentPr = null;
-      this.checkpointManager.save(state);
-
-      this.logger.infoLegacy(`Fixer Agent: Issue ${issue.key} successfully fixed and merged.`);
-      return true;
+      return false;
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       this.logger.errorLegacy(`Fixer Agent: Failed processing issue ${issue.key}: ${msg}`);

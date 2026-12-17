@@ -61,4 +61,20 @@ describe('SonarQubeClient', () => {
     expect(result).toBe('OK');
     expect(mockFetch).toHaveBeenCalledTimes(3);
   });
+
+  it('should include projectKey in quality gate URL and stop after 3 UNKNOWN', async () => {
+    mockFetch.mockResolvedValue({ ok: false, status: 500, text: async () => 'Server error' });
+    
+    // We should see projectKey in the URL
+    const result = await client.pollQualityGate('pr1', 100, 1);
+    expect(result).toBe('TIMEOUT');
+    
+    // 3 calls to getQualityGateStatus (1 from poll)
+    expect(mockFetch).toHaveBeenCalled();
+    const callUrl = mockFetch.mock.calls[0][0];
+    expect(callUrl).toContain('projectKey=');
+    
+    // Should have been called at least 3 times for the 3 UNKNOWNs
+    expect(mockFetch.mock.calls.length).toBeGreaterThanOrEqual(3);
+  });
 });

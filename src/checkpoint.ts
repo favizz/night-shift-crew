@@ -30,6 +30,7 @@ export interface WorkflowCheckpointState {
   gateRetries: number;
   completedIssueKeys: string[];
   failedIssueKeys: string[];
+  waitingIssueKeys?: string[];
   metadata?: Record<string, unknown>;
 }
 
@@ -105,6 +106,7 @@ export class CheckpointManager {
       currentStage: null,
       completedIssueKeys: [],
       failedIssueKeys: [],
+      waitingIssueKeys: [],
       gateRetries: 0,
     };
   }
