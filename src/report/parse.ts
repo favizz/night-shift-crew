@@ -80,7 +80,7 @@ export function parseNightLog(text: string): NightSummary {
       const match = result.match(/sweep_end: (.*) exit=(.*)/);
       if (match) {
         const target = match[1];
-        const exit = parseInt(match[2], 10);
+        const exit = Number.parseInt(match[2], 10);
         const lastSweep = summary.sweeps.filter((s) => s.target === target && !s.endedAt).pop();
         if (lastSweep) {
           lastSweep.endedAt = ts;
@@ -118,13 +118,13 @@ export function parseNightLog(text: string): NightSummary {
       const match = result.match(/#(\d+) \((.*)\)/);
       if (match) {
         const issue = summary.issues.find((i) => !i.endedAt);
-        if (issue) issue.pr = { number: parseInt(match[1], 10), url: match[2] };
+        if (issue) issue.pr = { number: Number.parseInt(match[1], 10), url: match[2] };
       }
     } else if (result.startsWith("gate_")) {
       const match = result.match(/(gate_.*): PR #(\d+)/);
       if (match) {
         const gate = match[1].split("_")[1].toUpperCase() as "OK" | "ERROR" | "TIMEOUT";
-        const prNum = parseInt(match[2], 10);
+        const prNum = Number.parseInt(match[2], 10);
         const issue = summary.issues.find((i) => i.pr?.number === prNum) || summary.issues.find((i) => !i.endedAt);
         if (issue) issue.gate = gate;
       }
@@ -171,7 +171,7 @@ export function parseNightLog(text: string): NightSummary {
       const match = result.match(/skipped_rule: (.*) x(\d+) - (.*)/);
       if (match) {
         const [_, rule, countStr, reason] = match;
-        const count = parseInt(countStr, 10);
+        const count = Number.parseInt(countStr, 10);
         const existing = summary.skippedRules.find((sr) => sr.rule === rule && sr.target === currentTarget);
         if (existing) {
           existing.count = count;
