@@ -144,6 +144,7 @@ export class SonarQubeClient {
     pollIntervalMs: number = 5000,
     expectedSha?: string
   ): Promise<"OK" | "ERROR" | "TIMEOUT"> {
+    let unknownCount = 0;
     const startTime = Date.now();
     while (Date.now() - startTime < timeoutMs) {
       if (expectedSha) {
@@ -162,8 +163,23 @@ export class SonarQubeClient {
 
       const status = await this.getQualityGateStatus(undefined, pullRequestKey);
 
-      if (status.status === "OK") return "OK";
-      if (status.status === "ERROR") return "ERROR";
+      if (status.status === "OK") {
+        unknownCount = 0;
+        return "OK";
+      }
+      if (status.status === "ERROR") {
+        unknownCount = 0;
+        return "ERROR";
+      }
+      if (status.status === "UNKNOWN") {
+        unknownCount++;
+        if (unknownCount >= 3) {
+            this.logger.errorLegacy(`gate_api_error: giving up after 3 failed calls`);
+            return "TIMEOUT";
+        }
+      } else {
+        unknownCount = 0;
+      }
 
       await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
     }
@@ -190,7 +206,7 @@ export class SonarQubeClient {
     pullRequestKey?: string
   ): Promise<{ status: "OK" | "WARN" | "ERROR" | "NONE" | "UNKNOWN" | "TIMEOUT"; conditions?: Array<{ metric: string; status: string; actualValue?: string }> }> {
     const key = projectKey || this.config.sonarProjectKey;
-    let url = `${this.config.sonarHostUrl}/api/qualitygates/project_status?project=${encodeURIComponent(
+    let url = `${this.config.sonarHostUrl}/api/qualitygates/project_status?projectKey=${encodeURIComponent(
       key
     )}`;
     if (pullRequestKey) {
@@ -207,7 +223,8 @@ export class SonarQubeClient {
       });
 
       if (!response.ok) {
-        this.logger.warnLegacy(`SonarQube QG check returned status ${response.status}`);
+        const bodyText = await response.text();
+        this.logger.warnLegacy(`SonarQube QG check returned status ${response.status}. Body: ${bodyText.substring(0, 300)}`);
         return { status: "UNKNOWN" };
       }
 
