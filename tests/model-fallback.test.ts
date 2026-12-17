@@ -96,6 +96,7 @@ describe("model fallback and rotation", () => {
       message: "Fix variable naming",
       severity: "MAJOR",
       line: 1,
+      type: "BUG",
     };
 
     const success = await manager.runTirionFix(worktreePath, issue);
@@ -120,6 +121,7 @@ describe("model fallback and rotation", () => {
       message: "Fix variable naming",
       severity: "MAJOR",
       line: 1,
+      type: "BUG",
     };
 
     // Mark all models in the chain exhausted

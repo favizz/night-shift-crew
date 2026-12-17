@@ -44,6 +44,7 @@ describe("CheckpointManager (Cookbook 39 Crash-Safe Pattern)", () => {
       currentStage: "tirion_ran",
       completedIssueKeys: ["ISSUE-100"],
       failedIssueKeys: [],
+      gateRetries: 0,
     };
 
     manager.save(state);
