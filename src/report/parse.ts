@@ -26,7 +26,7 @@ export interface NightSummary {
   modelEvents: { ts: string; kind: "use" | "exhausted" | "none"; text: string }[];
   rejections: { ts: string; target: string; key?: string; text: string }[]; // "Fix too large", "rejected_no_op", "Tests failed"
   restarts: { ts: string; text: string }[]; // stale_lock, killed_orphan, sweep_resume, night_resume, already_merged, worktree_reset
-  skippedRules: { rule: string; count: number; reason: string }[];
+  skippedRules: { rule: string; count: number; reason: string; target: string }[];
   skippedIssues: { key: string; reason: string }[];
 }
 
@@ -108,8 +108,8 @@ export function parseNightLog(text: string): NightSummary {
       }
     } else if (result.startsWith("model_use:")) {
       summary.modelEvents.push({ ts, kind: "use", text: result });
-      const issue = summary.issues.find((i) => !i.endedAt);
-      if (issue) issue.model = result.split("for issue ")[1];
+      const issue = summary.issues.find((i) => i.target === currentTarget && !i.endedAt);
+      if (issue) issue.model = result.slice("model_use: ".length).split(" for issue ")[0];
     } else if (result.startsWith("model_exhausted:")) {
       summary.modelEvents.push({ ts, kind: "exhausted", text: result });
     } else if (result.startsWith("model_none:")) {
@@ -169,7 +169,17 @@ export function parseNightLog(text: string): NightSummary {
       summary.restarts.push({ ts, text: result });
     } else if (result.startsWith("skipped_rule:")) {
       const match = result.match(/skipped_rule: (.*) x(\d+) - (.*)/);
-      if (match) summary.skippedRules.push({ rule: match[1], count: parseInt(match[2], 10), reason: match[3] });
+      if (match) {
+        const [_, rule, countStr, reason] = match;
+        const count = parseInt(countStr, 10);
+        const existing = summary.skippedRules.find((sr) => sr.rule === rule && sr.target === currentTarget);
+        if (existing) {
+          existing.count = count;
+          existing.reason = reason;
+        } else {
+          summary.skippedRules.push({ rule, count, reason, target: currentTarget });
+        }
+      }
     } else if (result.startsWith("skipped_issue:")) {
       const match = result.match(/skipped_issue: (.*) reason=(.*)/);
       if (match) summary.skippedIssues.push({ key: match[1], reason: match[2] });

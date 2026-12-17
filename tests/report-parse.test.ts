@@ -17,6 +17,10 @@ test('parseNightLog', () => {
   expect(targetIssue?.outcome).toBe('needs_approval');
   expect(targetIssue?.gate).toBe('OK');
   expect(targetIssue?.target).toBe('js-sdk');
+  expect(targetIssue?.model).toBe('gemini-3.1-flash-lite');
+
+  expect(summary.skippedRules.find(r => r.rule === 'typescript:S2699' && r.target === 'js-sdk')).toBeDefined();
+  expect(summary.skippedRules.find(r => r.rule === 'typescript:S2699' && r.target === 'hono')).toBeDefined();
 
   expect(summary.rejections.some((r: any) => r.text.startsWith('Fix too large'))).toBe(true);
   expect(summary.skippedIssues.find((i: any) => i.key === 'AaKATnj-rckYdSZ63R4t')).toBeDefined();
