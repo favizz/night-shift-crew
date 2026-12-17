@@ -8,6 +8,7 @@ import { Logger } from "./logger.js";
 import { ModelChain, DEFAULT_MODEL_CHAIN, isQuotaError, nextQuotaReset, NoModelAvailableError } from "./models.js";
 import { SonarIssue } from "./sonarqube.js";
 import { getFilePathFromComponent } from "./sonar-path.js";
+import { isNoOpDiff } from "./noop.js";
 
 // ... (other imports)
 
@@ -221,6 +222,14 @@ export class GitWorktreeManager {
 
       if (added + removed > this.config.maxDiffLines || filesChanged > 1) {
         this.logger.warnLegacy(`Fix too large: ${added + removed} lines changed in ${filesChanged} files. Reverting.`);
+        await this.runner("git", ["checkout", "--", "."], worktreePath);
+        await this.runner("git", ["clean", "-fd", "-e", "node_modules"], worktreePath);
+        return false;
+      }
+
+      const diffResultFull = await this.runner("git", ["diff", "-U0"], worktreePath);
+      if (isNoOpDiff(diffResultFull.stdout)) {
+        this.logger.warnLegacy(`rejected_no_op: issue ${issue.key} only added comments, braces or empty conditions`);
         await this.runner("git", ["checkout", "--", "."], worktreePath);
         await this.runner("git", ["clean", "-fd", "-e", "node_modules"], worktreePath);
         return false;
