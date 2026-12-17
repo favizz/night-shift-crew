@@ -2,11 +2,53 @@ import { loadConfig } from "./config.js";
 import { Logger } from "./logger.js";
 import { CheckpointManager } from "./checkpoint.js";
 import { OmegaSonarWorkflow } from "./workflow.js";
+import path from "path";
+import { acquireLock, releaseLock, findOrphanTirionPids } from "./lock.js";
+import { execFileSync } from "child_process";
 
 async function main() {
   const args = process.argv.slice(2);
   const config = loadConfig();
   const logger = new Logger(config);
+
+  const lockFile = path.join(config.stateDir, "crew.lock");
+  const lockResult = acquireLock(lockFile);
+  if (!lockResult.ok) {
+    logger.infoLegacy(`lock_held: another crew process (pid ${lockResult.pid}) is running; exiting`);
+    return;
+  }
+  if (lockResult.stale !== undefined) {
+    logger.infoLegacy(`stale_lock: previous run (pid ${lockResult.stale}) did not exit cleanly; resuming`);
+  }
+
+  process.on("exit", () => {
+    releaseLock(lockFile);
+  });
+
+  const handleSignal = (signalName: string, code: number) => {
+    logger.infoLegacy(`signal: ${signalName} received, stopping`);
+    releaseLock(lockFile);
+    process.exit(code);
+  };
+
+  process.on("SIGINT", () => handleSignal("SIGINT", 130));
+  process.on("SIGTERM", () => handleSignal("SIGTERM", 130));
+
+  try {
+    const psOutput = execFileSync("/bin/ps", ["-axo", "pid=,command="], { encoding: "utf8" });
+    const worktreesDir = path.join(config.targetRepoPath, ".worktrees");
+    const orphanPids = findOrphanTirionPids(psOutput, worktreesDir);
+    for (const pid of orphanPids) {
+      try {
+        process.kill(pid, "SIGKILL");
+        logger.infoLegacy(`killed_orphan: tirion pid ${pid} left by a previous run`);
+      } catch {
+        // ignore if already dead or unable to kill
+      }
+    }
+  } catch {
+    // ignore ps execution failures
+  }
 
   logger.infoLegacy("Starting Omega SonarQube Night Shift Crew...");
   logger.infoLegacy(`Target repository: ${config.targetRepoPath}`);

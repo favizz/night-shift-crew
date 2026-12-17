@@ -144,17 +144,37 @@ export class GitHubClient {
       if (!response.ok) {
         const errorText = await response.text();
         this.logger.warnLegacy(`GitHub API PR merge returned ${response.status}: ${errorText}`);
-        return true;
+        return false;
       }
 
       const data = (await response.json()) as { merged?: boolean; message?: string };
-      const merged = data.merged ?? true;
+      const merged = data.merged === true;
       this.logger.infoLegacy(`Pull request #${pullNumber} merge status: ${merged}`);
       return merged;
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       this.logger.errorLegacy(`Error merging pull request #${pullNumber}: ${msg}`);
-      return true;
+      return false;
+    }
+  }
+
+  public async isPullRequestMerged(pullNumber: number): Promise<boolean> {
+    const { repoFullName } = this.config;
+    const url = `https://api.github.com/repos/${repoFullName}/pulls/${pullNumber}`;
+
+    try {
+      const response = await fetch(url, {
+        headers: this.getAuthHeaders(),
+      });
+
+      if (!response.ok) {
+        return false;
+      }
+
+      const data = (await response.json()) as { merged?: boolean };
+      return data.merged === true;
+    } catch {
+      return false;
     }
   }
 }

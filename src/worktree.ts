@@ -123,6 +123,11 @@ export class GitWorktreeManager {
     return worktreePath;
   }
 
+  public async resetWorktree(worktreePath: string): Promise<void> {
+    await this.runner("git", ["checkout", "--", "."], worktreePath);
+    await this.runner("git", ["clean", "-fd", "-e", "node_modules"], worktreePath);
+  }
+
   public async runTirionFix(worktreePath: string, issue: SonarIssue, extraTask?: string): Promise<boolean> {
     let attempts = 0;
     while (attempts < 10) {

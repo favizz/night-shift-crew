@@ -170,6 +170,9 @@ export class FixerAgent {
         state.currentWorktreePath = worktreePath;
         state.currentStage = "worktree_created";
         this.checkpointManager.save(state);
+      } else if (state.currentStage === "worktree_created") {
+        this.logger.infoLegacy(`worktree_reset: discarding partial edits from an interrupted run`);
+        await this.worktreeManager.resetWorktree(worktreePath);
       }
 
       // 3. Stage: run Tirion CLI
@@ -278,12 +281,27 @@ export class FixerAgent {
         const prNumber = state.currentPr?.number;
         const mergeMode = process.env.MERGE_MODE ?? "auto-safe";
         
+        if (prNumber && (await this.githubClient.isPullRequestMerged(prNumber))) {
+            this.logger.infoLegacy(`already_merged: PR #${prNumber} was merged before a restart`);
+            await this.finishIssue(state, issue.key, "merged", "already merged before restart");
+            
+            const resolved = await this.sonarClient.waitIssueResolved(
+              issue.key, 
+              this.config.baseBranch, 
+              600000, 
+              this.config.gatePollMs ?? 30000
+            );
+            this.logger.infoLegacy(resolved ? "verified_resolved" : "not_resolved");
+            return true;
+        }
+
         this.logger.infoLegacy(`Fixer Agent: Merging PR #${prNumber} (mode=${mergeMode})...`);
         
         let mergeResult = false;
         if (mergeMode === "off") {
             await this.githubClient.addLabel(prNumber!, "needs-approval");
             await this.finishIssue(state, issue.key, "needs_approval", "merge_mode off");
+            return false;
         } else if (mergeMode === "auto-safe" && !this.allowlist.includes(issue.rule)) {
             await this.githubClient.addLabel(prNumber!, "needs-approval");
             await this.finishIssue(state, issue.key, "needs_approval", `rule ${issue.rule} not in allowlist`);
