@@ -11,6 +11,7 @@ import { spawn } from "child_process";
 import * as fs from "fs";
 import { nextRunLogPath, Logger } from "./logger.js";
 import { acquireLock, releaseLock } from "./lock.js";
+import { NetworkGuard } from "./network.js";
 
 interface Target {
   name: string;
@@ -51,6 +52,7 @@ export class NightScheduler {
       sleep: (ms: number) => Promise<void>;
       runSweep: (target: Target) => Promise<number>;
       log: (msg: string) => void;
+      waitForNetwork?: (deadline: Date) => Promise<boolean>;
     }
   ) {}
 
@@ -80,6 +82,7 @@ export class NightScheduler {
       night = this.createNewNight(nightJsonPath);
     }
     if (night.runLogFile) process.env.RUN_LOG_FILE = night.runLogFile;
+    process.env.NIGHT_ENDS_AT = night.endsAt;
 
     const schedulesPath = path.join(this.options.stateDir, "schedules.json");
     const queuePath = path.join(this.options.stateDir, "night-queue.json");
@@ -146,6 +149,7 @@ export class NightScheduler {
         if (this.options.now() >= new Date(night.endsAt)) break;
         if (entry.status === "running") this.options.log(`sweep_resume: ${entry.key}`);
         
+        if (this.options.waitForNetwork && !(await this.options.waitForNetwork(new Date(night.endsAt)))) break;
         this.setStatus(queuePath, entry.key, "running");
         this.options.log(`sweep_start: ${entry.target}`);
         
@@ -261,6 +265,10 @@ if (process.env.NODE_ENV !== "test") {
     maxDiffLines: 0
   });
 
+  const netGuardLog = (msg: string) => {
+    logger.log("night-scheduler", "-", msg.split(":")[0], msg, 0, "-");
+    console.log(`${new Date().toISOString()} ${msg}`);
+  };
   const scheduler = new NightScheduler({
     stateDir,
     targets,
@@ -270,6 +278,14 @@ if (process.env.NODE_ENV !== "test") {
     now: () => new Date(),
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     runSweep,
+    waitForNetwork: async (deadline) =>
+      (
+        await new NetworkGuard({
+          urls: ["https://api.github.com", process.env.SONAR_HOST_URL || "https://sonarcloud.io"],
+          log: netGuardLog,
+          deadline: deadline.getTime(),
+        }).waitUntilOnline("night sweep")
+      ).online,
     log: (msg) => {
       logger.log("night-scheduler", "-", msg.split(":")[0], msg, 0, "-");
       console.log(`${new Date().toISOString()} ${msg}`);

@@ -169,10 +169,10 @@ export class SonarQubeClient {
       if (expectedSha) {
         const prs = await this.listPullRequests();
         const pr = prs.find((p) => String(p.key) === pullRequestKey);
-        if (!pr || pr.commit.sha !== expectedSha) {
+        if (pr?.commit?.sha !== expectedSha) {
           this.logger.infoLegacy(
             `Waiting for PR #${pullRequestKey} to update to commit ${expectedSha} (current: ${
-              pr ? pr.commit.sha : "unknown"
+              pr?.commit?.sha ?? "unknown"
             })...`
           );
           await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
@@ -205,7 +205,7 @@ export class SonarQubeClient {
     return "TIMEOUT";
   }
 
-  public async listPullRequests(): Promise<Array<{ key: string; branch: string; commit: { sha: string } }>> {
+  public async listPullRequests(): Promise<Array<{ key: string; branch: string; commit?: { sha: string } }>> {
     const url = `${this.config.sonarHostUrl}/api/project_pull_requests/list?project=${encodeURIComponent(
       this.config.sonarProjectKey
     )}`;
@@ -213,7 +213,7 @@ export class SonarQubeClient {
       const response = await fetch(url, {
         headers: this.getAuthHeaders(),
       });
-      const data = (await response.json()) as { pullRequests: Array<{ key: string; branch: string; commit: { sha: string } }> };
+      const data = (await response.json()) as { pullRequests: Array<{ key: string; branch: string; commit?: { sha: string } }> };
       return data.pullRequests || [];
     } catch {
       return [];

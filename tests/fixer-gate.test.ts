@@ -6,6 +6,7 @@ import { SonarQubeClient } from '../src/sonarqube.js';
 import { GitHubClient } from '../src/github.js';
 import { GitWorktreeManager } from '../src/worktree.js';
 import { CheckpointManager } from '../src/checkpoint.js';
+import { NetworkGuard } from '../src/network.js';
 
 describe('FixerAgent Gate', () => {
   let fixer: FixerAgent;
@@ -57,7 +58,8 @@ describe('FixerAgent Gate', () => {
       mockSonarClient,
       mockGithubClient,
       mockWorktreeManager,
-      mockCheckpointManager
+      mockCheckpointManager,
+      new NetworkGuard({ urls: ['http://x'], log: () => {}, probe: async () => true })
     );
     // @ts-ignore
     fixer['allowlist'] = ['rule1'];

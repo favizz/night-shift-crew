@@ -62,6 +62,26 @@ describe('SonarQubeClient', () => {
     expect(mockFetch).toHaveBeenCalledTimes(3);
   });
 
+  it('should treat a PR without commit as not analysed yet and not throw', async () => {
+    const newSha = 'new-sha';
+    mockFetch
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ pullRequests: [{ key: 'pr1' }] }),
+      }) // listPRs (no commit yet)
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ pullRequests: [{ key: 'pr1', commit: { sha: newSha } }] }),
+      }) // listPRs
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ projectStatus: { status: 'OK' } }),
+      }); // getQG
+
+    await expect(client.pollQualityGate('pr1', 200, 1, newSha)).resolves.toBe('OK');
+    expect(mockFetch).toHaveBeenCalledTimes(3);
+  });
+
   it('should include projectKey in quality gate URL and stop after 3 UNKNOWN', async () => {
     mockFetch.mockResolvedValue({ ok: false, status: 500, text: async () => 'Server error' });
     

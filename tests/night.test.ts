@@ -51,4 +51,26 @@ describe("NightScheduler", () => {
     expect(logs.some((l) => l === "sweep_resume: k1")).toBe(true);
     expect(logs.some((l) => l.startsWith("night_resume:"))).toBe(true);
   });
+
+  it("does not start a sweep when waitForNetwork returns false", async () => {
+    const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "night-c-"));
+    const clock = { now: new Date("2025-01-01T00:00:00Z") };
+    const logs: string[] = [];
+    const calls: string[] = [];
+    const scheduler = new NightScheduler({
+      stateDir,
+      targets,
+      hours: 1,
+      sweepIntervalMs: 30 * 60 * 1000,
+      maxIssuesPerSweep: 3,
+      now: () => clock.now,
+      sleep: async (ms) => { clock.now = new Date(clock.now.getTime() + ms); },
+      runSweep: async (target: any) => { calls.push(target.name); return 0; },
+      log: (msg: string) => logs.push(msg),
+      waitForNetwork: async (deadline: Date) => { clock.now = deadline; return false; },
+    });
+    await scheduler.run(true);
+    expect(calls).toEqual([]);
+    expect(logs.some((l) => l.startsWith("sweep_start"))).toBe(false);
+  });
 });
