@@ -27,8 +27,19 @@ export function nextQuotaReset(now: Date): Date {
   return target;
 }
 
+/** Split a chain entry "provider/model" (or bare "model") into its parts. */
+export function parseModelEntry(entry: string, defaultProvider: string): { provider: string; model: string } {
+  const slash = entry.indexOf("/");
+  return slash > 0 ? { provider: entry.slice(0, slash), model: entry.slice(slash + 1) } : { provider: defaultProvider, model: entry };
+}
+
+/** When a provider's quota comes back: Google free tier resets daily at 08:00 UTC; subscription limits (claude_code) roll, so retry after an hour. */
+export function quotaResetFor(provider: string, now: Date): Date {
+  return provider === "claude_code" ? new Date(now.getTime() + 60 * 60 * 1000) : nextQuotaReset(now);
+}
+
 export function isQuotaError(text: string): boolean {
-  return /RESOURCE_EXHAUSTED|exceeded your current quota|requests per day|insufficient_quota|credit balance is too low/i.test(
+  return /RESOURCE_EXHAUSTED|exceeded your current quota|requests per day|insufficient_quota|credit balance is too low|usage limit|limit reached|hit your limit|rate_limit_error|rate limit exceeded/i.test(
     text
   );
 }
