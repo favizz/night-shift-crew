@@ -6,6 +6,8 @@ import {
   DEFAULT_MODEL_CHAIN,
   nextQuotaReset,
   isQuotaError,
+  parseModelEntry,
+  quotaResetFor,
   ModelChain,
 } from "../src/models.js";
 
@@ -22,6 +24,21 @@ describe("models", () => {
     try {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     } catch {}
+  });
+
+  it("parseModelEntry splits provider/model and falls back to default provider", () => {
+    expect(parseModelEntry("claude_code/claude-sonnet-5-5", "google")).toEqual({ provider: "claude_code", model: "claude-sonnet-5-5" });
+    expect(parseModelEntry("gemini-3.1-flash-lite", "google")).toEqual({ provider: "google", model: "gemini-3.1-flash-lite" });
+  });
+
+  it("quotaResetFor uses one hour for claude_code and daily reset otherwise", () => {
+    const d = new Date("2026-12-17T10:00:00Z");
+    expect(quotaResetFor("claude_code", d).getTime()).toBe(d.getTime() + 3600000);
+    expect(quotaResetFor("google", d).toISOString()).toBe("2026-12-18T08:00:00.000Z");
+  });
+
+  it("isQuotaError detects subscription limit messages", () => {
+    expect(isQuotaError("You've hit your limit · resets 2am")).toBe(true);
   });
 
   it("nextQuotaReset calculates correct reset times", () => {

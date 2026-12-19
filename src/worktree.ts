@@ -5,7 +5,7 @@ import { promisify } from "util";
 import { CommandSubagentRunner, createShellSubagentProfile, LocalSandbox, InMemoryTraceSink } from "@future-agi/omega-core";
 import { Config, redactSecrets } from "./config.js";
 import { Logger } from "./logger.js";
-import { ModelChain, DEFAULT_MODEL_CHAIN, isQuotaError, nextQuotaReset, NoModelAvailableError } from "./models.js";
+import { ModelChain, DEFAULT_MODEL_CHAIN, isQuotaError, parseModelEntry, quotaResetFor, NoModelAvailableError } from "./models.js";
 import { SonarIssue } from "./sonarqube.js";
 import { getFilePathFromComponent } from "./sonar-path.js";
 import type { FixCandidate } from "./acceptance.js";
@@ -129,7 +129,6 @@ export class GitWorktreeManager {
   }
 
   public async runTirionFix(worktreePath: string, issue: SonarIssue, extraTask?: string): Promise<boolean> {
-    const provider = process.env.MODEL_PROVIDER || "google";
     let attempts = 0;
     while (attempts < 10) {
       const model = this.modelChain.current();
@@ -139,9 +138,10 @@ export class GitWorktreeManager {
         this.logger.warnLegacy(`model_none: all models out of quota until ${earliestIso}`);
         throw new NoModelAvailableError(earliest);
       }
+      const { provider, model: modelId } = parseModelEntry(model, process.env.MODEL_PROVIDER || "google");
 
       attempts++;
-      this.logger.infoLegacy(`model_use: ${provider}/${model} for issue ${issue.key}`);
+      this.logger.infoLegacy(`model_use: ${provider}/${modelId} for issue ${issue.key}`);
 
       const task = [
         `Fix only this one SonarQube issue at ${this.issueFilePath(issue)}:${issue.line}.`,
@@ -164,15 +164,14 @@ export class GitWorktreeManager {
         name: "Tirion fixer",
         command: process.env.TIRION_BIN ?? `${process.env.HOME}/.local/bin/tirion`,
         args: [
-          "--build-provider-profile", provider,
-          "--build-base-model", model,
+          "--build-base-model", modelId,
           "--prompt", "-", "--format", "result-json", "--timeout", "600", "--access", "workspace", "-C", worktreePath
         ],
         env: {
           HOME: process.env.HOME || "",
           PATH: process.env.PATH || "",
           TIRION_BUILD_PROVIDER_PROFILE: provider,
-          TIRION_BUILD_BASE_MODEL: model,
+          TIRION_BUILD_BASE_MODEL: modelId,
           SONAR_TOKEN: this.config.sonarToken,
           CI: "true",
         },
@@ -191,7 +190,7 @@ export class GitWorktreeManager {
       if (result.status !== "succeeded") {
         const errorText = (result.stdout || "") + "\n" + (result.stderr || "");
         if (isQuotaError(errorText)) {
-          const reset = nextQuotaReset(new Date());
+          const reset = quotaResetFor(provider, new Date());
           this.modelChain.markExhausted(model, reset);
           this.logger.warnLegacy(`model_exhausted: ${model} until ${reset.toISOString()}`);
           continue;
