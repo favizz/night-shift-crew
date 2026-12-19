@@ -45,25 +45,44 @@ export class SonarQubeClient {
     const key = projectKey || this.config.sonarProjectKey;
     const url = `${this.config.sonarHostUrl}/api/issues/search?componentKeys=${encodeURIComponent(
       key
-    )}&types=CODE_SMELL,BUG&statuses=OPEN`;
+    )}&types=CODE_SMELL,BUG&statuses=OPEN&ps=500`;
 
     this.logger.infoLegacy(`Fetching open code smells and bugs for project ${key}...`);
 
     try {
-      const response = await fetch(url, {
-        headers: this.getAuthHeaders(),
-      });
+      const maxPages = 10;
+      const all: SonarIssue[] = [];
+      let total = 0;
 
-      if (!response.ok) {
-        this.logger.warnLegacy(
-          `SonarQube API returned status ${response.status}.`
-        );
-        return [];
+      for (let page = 1; page <= maxPages; page++) {
+        const pageUrl = page === 1 ? url : `${url}&p=${page}`;
+        const response = await fetch(pageUrl, {
+          headers: this.getAuthHeaders(),
+        });
+
+        if (!response.ok) {
+          this.logger.warnLegacy(
+            `SonarQube API returned status ${response.status}.`
+          );
+          if (page === 1) return [];
+          break;
+        }
+
+        const data = (await response.json()) as {
+          issues?: SonarIssue[];
+          total?: number;
+          paging?: { total?: number };
+        };
+        const pageIssues = data.issues || [];
+        all.push(...pageIssues);
+        total = data.paging?.total ?? data.total ?? all.length;
+
+        if (pageIssues.length === 0 || all.length >= total) break;
       }
 
-      const data = (await response.json()) as { issues?: SonarIssue[] };
-      const issues = data.issues || [];
-      
+      this.logger.infoLegacy(`Fetched ${all.length} of ${total} open issues`);
+      const issues = all;
+
       const skippedRules = JSON.parse(fs.readFileSync("./config/skip-rules.json", "utf-8"));
       const counts: Record<string, number> = {};
       const filteredIssues = issues.filter(issue => {
