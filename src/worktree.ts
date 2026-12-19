@@ -171,10 +171,9 @@ export class GitWorktreeManager {
         env: {
           HOME: process.env.HOME || "",
           PATH: process.env.PATH || "",
-          // Claude Code finds its sign-in in the macOS Keychain only with the user's identity and temp dir.
+          // Claude Code finds its sign-in in the macOS Keychain only with the user's identity.
           USER: process.env.USER || "",
           LOGNAME: process.env.LOGNAME || "",
-          TMPDIR: process.env.TMPDIR || "",
           TIRION_BUILD_PROVIDER_PROFILE: provider,
           TIRION_BUILD_BASE_MODEL: modelId,
           SONAR_TOKEN: this.config.sonarToken,
