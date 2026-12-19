@@ -8,7 +8,7 @@ import { Logger } from "./logger.js";
 import { ModelChain, DEFAULT_MODEL_CHAIN, isQuotaError, nextQuotaReset, NoModelAvailableError } from "./models.js";
 import { SonarIssue } from "./sonarqube.js";
 import { getFilePathFromComponent } from "./sonar-path.js";
-import { isNoOpDiff } from "./noop.js";
+import type { FixCandidate } from "./acceptance.js";
 
 // ... (other imports)
 
@@ -201,46 +201,6 @@ export class GitWorktreeManager {
         return false;
       }
 
-      const diffResult = await this.runner("git", ["diff", "--numstat"], worktreePath);
-      const statusResult = await this.runner("git", ["status", "--porcelain"], worktreePath);
-      const lines = diffResult.stdout.trim().split("\n");
-      const statusLines = statusResult.stdout.trim().split("\n");
-      let added = 0;
-      let removed = 0;
-      
-      let untrackedFiles = 0;
-      for (const line of statusLines) {
-        if (line.startsWith("??")) {
-          untrackedFiles++;
-        }
-      }
-
-      let filesChanged = lines.length + untrackedFiles;
-      if (lines.length === 1 && lines[0] === "") filesChanged = untrackedFiles;
-
-      for (const line of lines) {
-        const parts = line.split("\t");
-        if (parts.length >= 2) {
-          added += Number.parseInt(parts[0], 10) || 0;
-          removed += Number.parseInt(parts[1], 10) || 0;
-        }
-      }
-
-      if (added + removed > this.config.maxDiffLines || filesChanged > 1) {
-        this.logger.warnLegacy(`Fix too large: ${added + removed} lines changed in ${filesChanged} files. Reverting.`);
-        await this.runner("git", ["checkout", "--", "."], worktreePath);
-        await this.runner("git", ["clean", "-fd", "-e", "node_modules"], worktreePath);
-        return false;
-      }
-
-      const diffResultFull = await this.runner("git", ["diff", "-U0"], worktreePath);
-      if (isNoOpDiff(diffResultFull.stdout)) {
-        this.logger.warnLegacy(`rejected_no_op: issue ${issue.key} only added comments, braces or empty conditions`);
-        await this.runner("git", ["checkout", "--", "."], worktreePath);
-        await this.runner("git", ["clean", "-fd", "-e", "node_modules"], worktreePath);
-        return false;
-      }
-
       this.logger.infoLegacy(`Tirion fixer completed successfully for issue ${issue.key}.`);
       this.logger.debugLegacy(`Trace: ${JSON.stringify(trace.events)}`);
       return true;
@@ -248,23 +208,43 @@ export class GitWorktreeManager {
     return false;
   }
 
-  public async runTests(worktreePath: string): Promise<boolean> {
-    this.logger.infoLegacy(`Running tests in worktree ${worktreePath}...`);
-
-    const parts = this.config.testCommand.split(" ");
-    const cmd = parts[0];
-    const args = parts.slice(1);
-
-    const result = await this.runner(cmd, args, worktreePath, { ...process.env, CI: "true" });
-
-    if (result.exitCode !== 0) {
-      const safeErr = redactSecrets(result.stderr || result.stdout, this.config);
-      this.logger.warnLegacy(`Tests failed with exit code ${result.exitCode}: ${safeErr}`);
-      return false;
+  /** Measure what Tirion changed, without changing anything. */
+  public async getCandidate(worktreePath: string): Promise<FixCandidate> {
+    await this.runner("git", ["add", "-N", "."], worktreePath);
+    const numstat = await this.runner("git", ["diff", "--numstat"], worktreePath);
+    const full = await this.runner("git", ["diff", "-U0"], worktreePath);
+    let linesChanged = 0;
+    let filesChanged = 0;
+    for (const line of numstat.stdout.split("\n")) {
+      const parts = line.split("\t");
+      if (parts.length < 3) continue;
+      filesChanged++;
+      linesChanged += (Number.parseInt(parts[0], 10) || 0) + (Number.parseInt(parts[1], 10) || 0);
     }
+    return { linesChanged, filesChanged, unifiedDiff: full.stdout };
+  }
 
-    this.logger.infoLegacy(`Tests passed successfully in worktree ${worktreePath}.`);
-    return true;
+  public async runTests(worktreePath: string): Promise<boolean> {
+    return (await this.runTestsDetailed(worktreePath)).ok;
+  }
+
+  /** Run the target's tests; on failure return the last useful output lines (no Node warnings, secrets redacted). */
+  public async runTestsDetailed(worktreePath: string): Promise<{ ok: boolean; detail?: string }> {
+    this.logger.infoLegacy(`Running tests in worktree ${worktreePath}...`);
+    const [cmd, ...args] = this.config.testCommand.split(" ");
+    const result = await this.runner(cmd, args, worktreePath, { ...process.env, CI: "true" });
+    if (result.exitCode === 0) {
+      this.logger.infoLegacy(`Tests passed successfully in worktree ${worktreePath}.`);
+      return { ok: true };
+    }
+    const useful = `${result.stdout}\n${result.stderr}`
+      .split("\n")
+      .filter((l) => l.trim() && !/ExperimentalWarning|--trace-warnings/.test(l))
+      .slice(-15)
+      .join("\n");
+    const detail = redactSecrets(`exit code ${result.exitCode}: ${useful}`, this.config);
+    this.logger.warnLegacy(`Tests failed with ${detail}`);
+    return { ok: false, detail };
   }
 
   public async getHeadCommitSha(worktreePath: string): Promise<string> {

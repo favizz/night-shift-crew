@@ -27,7 +27,8 @@ describe('FixerAgent Gate', () => {
         runsDir: '/tmp',
         gateTimeoutMs: 100,
         gatePollMs: 10,
-        baseBranch: 'main'
+        baseBranch: 'main',
+        maxDiffLines: 20
     } as any;
     mockSonarClient = { getQualityGateStatus: vi.fn(), getIssues: vi.fn(), pollQualityGate: vi.fn(), getPullRequestFindings: vi.fn(), waitIssueResolved: vi.fn().mockResolvedValue(true) };
     mockGithubClient = { 
@@ -42,6 +43,8 @@ describe('FixerAgent Gate', () => {
         resetWorktree: vi.fn().mockResolvedValue(undefined),
         runTirionFix: vi.fn().mockResolvedValue(true),
         runTests: vi.fn().mockResolvedValue(true),
+        runTestsDetailed: vi.fn().mockResolvedValue({ ok: true }),
+        getCandidate: vi.fn().mockResolvedValue({ linesChanged: 2, filesChanged: 1, unifiedDiff: "-  if (typeof data === null) {\n+  if (data === null) {\n" }),
         commitAndPush: vi.fn(),
         getHeadCommitSha: vi.fn().mockResolvedValue('abc'),
         removeWorktree: vi.fn()
@@ -191,5 +194,23 @@ describe('FixerAgent Gate', () => {
     await fixer.processNextIssue(state);
     
     expect(mockWorktreeManager.resetWorktree).not.toHaveBeenCalled();
+  });
+
+  it('rejects the fix through the Omega acceptance gate when tests fail', async () => {
+    mockWorktreeManager.runTestsDetailed.mockResolvedValue({ ok: false, detail: "2 failed" });
+    const state = { 
+        currentStage: 'tirion_ran', 
+        currentPr: { number: 123 }, 
+        currentIssue: { key: 'I1', rule: 'rule1', component: 'c', severity: 'MINOR' }, 
+        completedIssueKeys: [], 
+        failedIssueKeys: [], 
+        queue: [], 
+        gateRetries: 0 
+    } as any;
+    
+    await fixer.processNextIssue(state);
+    
+    expect(mockGithubClient.createPullRequest).not.toHaveBeenCalled();
+    expect(mockWorktreeManager.runTirionFix).toHaveBeenCalledTimes(2);
   });
 });

@@ -35,3 +35,13 @@ test('verified resolved status', () => {
     const summary = parseNightLog(log);
     expect(summary.issues[0].verified).toBe(true);
 });
+
+test('acceptance pass and rejection parsing', () => {
+    const log = 
+`{"agent":"fixer","result":"acceptance_rejected: issue K1 attempt 1: tests pass: FAILED — 2 failed","step":"1","task":"t1","ts":"100","prevHash":"h1","hash":"h2"}
+{"agent":"fixer","result":"acceptance_passed: issue K1 (small change, real change, tests pass)","step":"2","task":"t1","ts":"101","prevHash":"h2","hash":"h3"}`;
+    const summary = parseNightLog(log);
+    expect(summary.rejections.length).toBe(1);
+    expect(summary.rejections[0].key).toBe('K1');
+    expect(summary.acceptancePassed).toBe(1);
+});
