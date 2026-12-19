@@ -201,7 +201,13 @@ export class GitWorktreeManager {
           continue;
         }
 
-        this.logger.warnLegacy(`Tirion fixer failed for issue ${issue.key}. Status: ${result.status}`);
+        const why = `${result.stderr || ""}\n${result.stdout || ""}`
+          .split("\n")
+          .filter((l) => /error|failed|denied|not signed in|tirion:/i.test(l))
+          .slice(-4)
+          .join(" | ")
+          .slice(0, 600);
+        this.logger.warnLegacy(`Tirion fixer failed for issue ${issue.key}. Status: ${result.status}. ${redactSecrets(why, this.config)}`);
         return false;
       }
 
