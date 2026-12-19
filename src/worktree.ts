@@ -151,7 +151,7 @@ export class GitWorktreeManager {
         `- Description: ${issue.message}`,
         `First call the SonarQube MCP tool show_rule with rule key ${issue.rule} and follow its "How to fix" guidance. You may also use search_sonar_issues_in_projects to see the issue in context. You cannot change issue statuses; fix the code.`,
         extraTask || "",
-        `To check your change, run only: CI=true ${this.config.testCommand} ${this.issueFilePath(issue)}. Never run a command in watch mode.`,
+        `To check your change, run: CI=true ${this.config.testCommand}. That is the project's full test suite; it must pass. A source file has no tests of its own, so do not pass the source file to the test runner. Never run a command in watch mode.`,
         `When done, stop.`
       ]
         .filter(Boolean)
@@ -171,6 +171,9 @@ export class GitWorktreeManager {
         env: {
           HOME: process.env.HOME || "",
           PATH: process.env.PATH || "",
+          // Claude Code finds its sign-in in the macOS Keychain only with the user's identity.
+          USER: process.env.USER || "",
+          LOGNAME: process.env.LOGNAME || "",
           TIRION_BUILD_PROVIDER_PROFILE: provider,
           TIRION_BUILD_BASE_MODEL: modelId,
           SONAR_TOKEN: this.config.sonarToken,
@@ -197,7 +200,13 @@ export class GitWorktreeManager {
           continue;
         }
 
-        this.logger.warnLegacy(`Tirion fixer failed for issue ${issue.key}. Status: ${result.status}`);
+        const why = `${result.stderr || ""}\n${result.stdout || ""}`
+          .split("\n")
+          .filter((l) => /error|failed|denied|not signed in|tirion:/i.test(l))
+          .slice(-4)
+          .join(" | ")
+          .slice(0, 600);
+        this.logger.warnLegacy(`Tirion fixer failed for issue ${issue.key}. Status: ${result.status}. ${redactSecrets(why, this.config)}`);
         return false;
       }
 
