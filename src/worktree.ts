@@ -97,9 +97,21 @@ export class GitWorktreeManager {
 
     this.logger.infoLegacy(`Creating git worktree at ${worktreePath} with branch ${branchName}...`);
 
+    const fetchRes = await this.runner(
+      "git",
+      ["fetch", "origin", this.config.baseBranch],
+      this.config.targetRepoPath
+    );
+    if (fetchRes.exitCode !== 0) {
+      const fetchErr = redactSecrets(fetchRes.stderr || fetchRes.stdout, this.config);
+      this.logger.warnLegacy(`base_fetch_failed: ${fetchErr}`);
+      throw new Error("git fetch failed: " + fetchErr);
+    }
+    this.logger.infoLegacy(`base_updated: origin/${this.config.baseBranch}`);
+
     const result = await this.runner(
       "git",
-      ["worktree", "add", "-b", branchName, worktreePath, this.config.baseBranch],
+      ["worktree", "add", "--no-track", "-b", branchName, worktreePath, `origin/${this.config.baseBranch}`],
       this.config.targetRepoPath
     );
 
