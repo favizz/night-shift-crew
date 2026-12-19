@@ -149,6 +149,7 @@ export class GitWorktreeManager {
         `Do not reformat, rename, or touch any other code. Make the smallest possible change.`,
         `- Rule: ${issue.rule}`,
         `- Description: ${issue.message}`,
+        `First call the SonarQube MCP tool show_rule with rule key ${issue.rule} and follow its "How to fix" guidance. You may also use search_sonar_issues_in_projects to see the issue in context. You cannot change issue statuses; fix the code.`,
         extraTask || "",
         `To check your change, run only: CI=true ${this.config.testCommand} ${this.issueFilePath(issue)}. Never run a command in watch mode.`,
         `When done, stop.`

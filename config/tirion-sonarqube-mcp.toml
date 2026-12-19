@@ -1,0 +1,28 @@
+# Least-privilege SonarQube MCP server for Tirion (hosted SonarQube Cloud MCP).
+# Copy into ~/.tirion/config/user-settings.toml under [mcp.servers], or add it with:
+#   tirion mcp add sonarqube --user --transport http --url https://api.sonarcloud.io/mcp --bearer-token-env-var SONAR_TOKEN \
+#     --http-header SONARQUBE_ORG=<your-org> --required --enabled-tool show_rule --enabled-tool search_sonar_issues_in_projects \
+#     --enabled-tool get_project_quality_gate_status --blocked-tool change_sonar_issue_status --blocked-tool change_security_hotspot_status
+# Only three read tools are visible. The tools that change issue or hotspot status are blocked, so the fixer cannot
+# hide an issue by marking it a false positive. required = true makes unattended runs fail closed if the server is down.
+# Note: Tirion's deny rules always win over allow rules, so the allowlist (enabled_tools) is what limits access.
+
+[mcp.servers.sonarqube]
+enabled = true
+transport = "http"
+url = "https://api.sonarcloud.io/mcp"
+required = true
+bearer_token_env_var = "SONAR_TOKEN"
+http_headers = { SONARQUBE_ORG = "<your-org>" }
+enabled_tools = [
+    "show_rule",
+    "search_sonar_issues_in_projects",
+    "get_project_quality_gate_status",
+]
+blocked_tools = [
+    "change_sonar_issue_status",
+    "change_security_hotspot_status",
+]
+
+[mcp.servers.sonarqube.permissions]
+default = "allow"
