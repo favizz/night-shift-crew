@@ -7,6 +7,7 @@ import { GitWorktreeManager } from "./worktree.js";
 import { CheckpointManager, WorkflowCheckpointState } from "./checkpoint.js";
 import { NoModelAvailableError } from "./models.js";
 import { acceptFix } from "./acceptance.js";
+import { NetworkGuard, NetworkInterruptedError, isNetworkError } from "./network.js";
 
 export interface FixerOptions {
   maxIssuesToFix?: number;
@@ -21,6 +22,8 @@ export class FixerAgent {
   private worktreeManager: GitWorktreeManager;
   private checkpointManager: CheckpointManager;
   private allowlist: string[];
+  private network: NetworkGuard;
+  private networkRetries = new Map<string, number>();
 
   constructor(
     config: Config,
@@ -28,7 +31,8 @@ export class FixerAgent {
     sonarClient: SonarQubeClient,
     githubClient: GitHubClient,
     worktreeManager: GitWorktreeManager,
-    checkpointManager: CheckpointManager
+    checkpointManager: CheckpointManager,
+    network?: NetworkGuard
   ) {
     this.config = config;
     this.logger = logger;
@@ -36,6 +40,14 @@ export class FixerAgent {
     this.githubClient = githubClient;
     this.worktreeManager = worktreeManager;
     this.checkpointManager = checkpointManager;
+    const endsAt = Date.parse(process.env.NIGHT_ENDS_AT ?? "");
+    this.network =
+      network ??
+      new NetworkGuard({
+        urls: ["https://api.github.com", config.sonarHostUrl],
+        log: (msg) => this.logger.warnLegacy(msg),
+        deadline: Number.isNaN(endsAt) ? null : endsAt,
+      });
     
     // Load allowlist
     try {
@@ -45,6 +57,12 @@ export class FixerAgent {
     } catch {
         this.allowlist = [];
     }
+  }
+
+  private async ensureOnline(where: string): Promise<boolean> {
+    const res = await this.network.waitUntilOnline(where);
+    if (!res.online) throw new NetworkInterruptedError(`network offline: ${where}`, false);
+    return res.waited;
   }
 
   private async finishIssue(
@@ -101,6 +119,11 @@ export class FixerAgent {
         if (err instanceof NoModelAvailableError) {
           await this.waitForQuota(err.resetAt);
           continue;
+        }
+        if (err instanceof NetworkInterruptedError) {
+          if (err.recovered) continue;
+          this.checkpointManager.save(currentState);
+          return currentState;
         }
         throw err;
       }
@@ -178,6 +201,7 @@ export class FixerAgent {
 
       // 3. Stage: run Tirion CLI
       if (state.currentStage === "worktree_created") {
+        await this.ensureOnline(`tirion ${issue.key}`);
         const tirionSuccess = await this.worktreeManager.runTirionFix(worktreePath, issue);
         if (!tirionSuccess) {
           throw new Error(`Tirion could not produce a fix for issue ${issue.key} (see the line above)`);
@@ -210,6 +234,7 @@ export class FixerAgent {
 
       // 5. Stage: commit, push and open PR
       if (state.currentStage === "tests_passed") {
+        await this.ensureOnline(`push ${issue.key}`);
         const commitMsg = `fix(sonarqube): resolve ${issue.rule} in ${issue.component} (${issue.key})`;
         await this.worktreeManager.commitAndPush(worktreePath, branchName, commitMsg);
 
@@ -243,6 +268,7 @@ export class FixerAgent {
         let gateLoop = true;
         while (gateLoop) {
           gateLoop = false;
+          await this.ensureOnline("gate");
           const commitSha = await this.worktreeManager.getHeadCommitSha(worktreePath);
           const prNumber = state.currentPr?.number;
           const t0 = Date.now();
@@ -259,6 +285,10 @@ export class FixerAgent {
             state.currentStage = "quality_gate_passed";
             this.checkpointManager.save(state);
           } else if (qgStatus === "TIMEOUT") {
+            if (await this.ensureOnline("gate")) {
+              gateLoop = true;
+              continue;
+            }
             await this.githubClient.addLabel(prNumber!, "needs-human");
             await this.finishIssue(state, issue.key, "skipped", "gate_timeout");
             return false;
@@ -291,6 +321,7 @@ export class FixerAgent {
 
       // 7. Stage: Merge Pull Request
       if (state.currentStage === "quality_gate_passed") {
+        await this.ensureOnline(`merge ${issue.key}`);
         const prNumber = state.currentPr?.number;
         const mergeMode = process.env.MERGE_MODE ?? "auto-safe";
         
@@ -324,6 +355,11 @@ export class FixerAgent {
                 prNumber!,
                 `fix(sonarqube): resolve ${issue.key}`
             );
+            if (!mergeResult && (await this.ensureOnline("merge"))) {
+                mergeResult =
+                    (await this.githubClient.isPullRequestMerged(prNumber!)) ||
+                    (await this.githubClient.mergePullRequest(prNumber!, `fix(sonarqube): resolve ${issue.key}`));
+            }
             if (!mergeResult) {
                 this.logger.warnLegacy(`merge_failed: Could not automatically merge PR #${prNumber}`);
                 await this.githubClient.addLabel(prNumber!, "needs-human");
@@ -347,7 +383,18 @@ export class FixerAgent {
       return false;
     } catch (err: unknown) {
       if (err instanceof NoModelAvailableError) throw err;
+      if (err instanceof NetworkInterruptedError) throw err;
       const msg = err instanceof Error ? err.message : String(err);
+
+      const net = await this.network.waitUntilOnline(`issue ${issue.key}`);
+      const retries = this.networkRetries.get(issue.key) ?? 0;
+      if ((net.waited || isNetworkError(msg)) && retries < 3) {
+        this.networkRetries.set(issue.key, retries + 1);
+        if (state.currentStage === "tirion_ran") state.currentStage = "worktree_created";
+        this.checkpointManager.save(state);
+        this.logger.warnLegacy(`network_retry: issue ${issue.key} from stage ${state.currentStage}`);
+        throw new NetworkInterruptedError(msg, net.online);
+      }
       this.logger.errorLegacy(`Fixer Agent: Failed processing issue ${issue.key}: ${msg}`);
 
       // Attempt worktree cleanup

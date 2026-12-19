@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { FixerAgent } from '../src/fixer.js';
 import { Config } from '../src/config.js';
 import { Logger } from '../src/logger.js';
+import { NetworkGuard } from '../src/network.js';
 
 describe('FixerAgent Bug Fixes', () => {
   let fixer: FixerAgent;
@@ -22,7 +23,8 @@ describe('FixerAgent Bug Fixes', () => {
       mockSonarClient,
       mockGithubClient,
       mockWorktreeManager,
-      mockCheckpointManager
+      mockCheckpointManager,
+      new NetworkGuard({ urls: ['http://x'], log: () => {}, probe: async () => true })
     );
   });
 

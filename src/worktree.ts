@@ -289,6 +289,7 @@ export class GitWorktreeManager {
 
     if (pushRes.exitCode !== 0) {
       this.logger.warnLegacy(`git push returned code ${pushRes.exitCode}: ${pushRes.stderr}`);
+      throw new Error("git push failed: " + redactSecrets(pushRes.stderr, this.config));
     }
 
     return true;
