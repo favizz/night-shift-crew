@@ -34,12 +34,48 @@ export function parseModelEntry(entry: string, defaultProvider: string): { provi
 }
 
 /** When a provider's quota comes back: Google free tier resets daily at 08:00 UTC; subscription limits (claude_code) roll, so retry after an hour. */
-export function quotaResetFor(provider: string, now: Date): Date {
+export function quotaResetFor(provider: string, now: Date, errorText?: string): Date {
+  const delay = errorText ? parseResetDelayMs(errorText) : null;
+  if (delay !== null) {
+    return new Date(now.getTime() + delay);
+  }
   return provider === "claude_code" ? new Date(now.getTime() + 60 * 60 * 1000) : nextQuotaReset(now);
 }
 
+/** Parse `resets in 1h 39m` (either part optional) into milliseconds plus a 60s margin; null when absent. */
+export function parseResetDelayMs(text: string): number | null {
+  const m = /resets in\s+(?:(\d+)\s*h\b)?\s*(?:(\d+)\s*m\b)?/i.exec(text);
+  if (!m || (m[1] === undefined && m[2] === undefined)) {
+    return null;
+  }
+  const hours = m[1] === undefined ? 0 : Number(m[1]);
+  const minutes = m[2] === undefined ? 0 : Number(m[2]);
+  return ((hours * 60 + minutes) * 60 + 60) * 1000;
+}
+
+/** Trips (returns true) when a model fails `threshold` times in a row; a success resets the count. */
+export class FailureBreaker {
+  private counts = new Map<string, number>();
+
+  constructor(private readonly threshold = 3) {}
+
+  record(model: string, ok: boolean): boolean {
+    if (ok) {
+      this.counts.delete(model);
+      return false;
+    }
+    const n = (this.counts.get(model) ?? 0) + 1;
+    if (n >= this.threshold) {
+      this.counts.delete(model);
+      return true;
+    }
+    this.counts.set(model, n);
+    return false;
+  }
+}
+
 export function isQuotaError(text: string): boolean {
-  return /RESOURCE_EXHAUSTED|exceeded your current quota|requests per day|insufficient_quota|credit balance is too low|usage limit|limit reached|hit your limit|rate_limit_error|rate limit exceeded/i.test(
+  return /RESOURCE_EXHAUSTED|quota exhausted|quota_exhausted|exceeded your current quota|requests per day|insufficient_quota|credit balance is too low|usage limit|limit reached|hit your limit|rate_limit_error|rate limit exceeded/i.test(
     text
   );
 }

@@ -5,7 +5,7 @@ import { promisify } from "util";
 import { CommandSubagentRunner, createShellSubagentProfile, LocalSandbox, InMemoryTraceSink } from "@future-agi/omega-core";
 import { Config, redactSecrets } from "./config.js";
 import { Logger } from "./logger.js";
-import { ModelChain, DEFAULT_MODEL_CHAIN, isQuotaError, parseModelEntry, quotaResetFor, NoModelAvailableError } from "./models.js";
+import { ModelChain, DEFAULT_MODEL_CHAIN, isQuotaError, parseModelEntry, quotaResetFor, NoModelAvailableError, FailureBreaker } from "./models.js";
 import { SonarIssue } from "./sonarqube.js";
 import { getFilePathFromComponent } from "./sonar-path.js";
 import type { FixCandidate } from "./acceptance.js";
@@ -56,6 +56,7 @@ export class GitWorktreeManager {
   private runner: CommandRunner;
   private baseWorktreeDir: string;
   public modelChain: ModelChain;
+  private failureBreaker = new FailureBreaker();
 
   constructor(
     config: Config,
@@ -206,9 +207,16 @@ export class GitWorktreeManager {
       if (result.status !== "succeeded") {
         const errorText = (result.stdout || "") + "\n" + (result.stderr || "");
         if (isQuotaError(errorText)) {
-          const reset = quotaResetFor(provider, new Date());
+          const reset = quotaResetFor(provider, new Date(), errorText);
           this.modelChain.markExhausted(model, reset);
           this.logger.warnLegacy(`model_exhausted: ${model} until ${reset.toISOString()}`);
+          continue;
+        }
+
+        if (this.failureBreaker.record(model, false)) {
+          const pausedUntil = new Date(Date.now() + 30 * 60 * 1000);
+          this.modelChain.markExhausted(model, pausedUntil);
+          this.logger.warnLegacy(`model_paused: ${model} after 3 failures in a row, retrying at ${pausedUntil.toISOString()}`);
           continue;
         }
 
@@ -222,6 +230,7 @@ export class GitWorktreeManager {
         return false;
       }
 
+      this.failureBreaker.record(model, true);
       this.logger.infoLegacy(`Tirion fixer completed successfully for issue ${issue.key}.`);
       this.logger.debugLegacy(`Trace: ${JSON.stringify(trace.events)}`);
       return true;
