@@ -13,6 +13,9 @@
     "typescript:S6606",
     "typescript:S7778",
     "typescript:S1116",
-    "typescript:S6571"
+    "typescript:S6571",
+    "typescript:S6841",
+    "typescript:S9383",
+    "typescript:S5254"
   ]
 }
