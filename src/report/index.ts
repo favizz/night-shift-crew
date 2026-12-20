@@ -59,7 +59,7 @@ async function main() {
         continue;
     }
     try {
-        const resp = await fetch(`${sonarHost}/api/qualitygates/project_status?projectKey=${encodeURIComponent(t.sonarProjectKey)}`, {
+        const resp = await fetch(`${sonarHost}/api/qualitygates/project_status?projectKey=${encodeURIComponent(t.sonarProjectKey)}&branch=${encodeURIComponent(t.baseBranch || "main")}`, {
             headers: { Authorization: `Bearer ${sonarToken}` }
         });
         if (!resp.ok) { gates[t.name] = "UNKNOWN"; continue; }

@@ -12,6 +12,11 @@ export function wib(ts?: string): string {
   return Number.isNaN(t) ? "" : new Date(t + 7 * 3600_000).toISOString().slice(11, 16) + " WIB";
 }
 
+export function shortRule(rule: string): string {
+  const idx = rule.indexOf(":");
+  return idx === -1 ? rule : rule.slice(idx + 1);
+}
+
 function formatTime(ts: string): string {
   return wib(ts);
 }
@@ -50,18 +55,18 @@ export function renderMarkdown(s: NightSummary, ctx: RenderContext): string {
     "",
     "## Waiting for you",
     waiting > 0 
-      ? `| Repo | PR | Rule | Severity | Gate |\n|---|---|---|---|---|\n${s.issues.filter(i => i.outcome === "needs_approval").map(i => `| ${i.target} | [#${i.pr?.number}](${i.pr?.url}) | ${i.rule.split("typescript:")[1]} | ${i.severity} | ${i.gate} |`).join("\n")}`
+      ? `| Repo | PR | Rule | Severity | Gate |\n|---|---|---|---|---|\n${s.issues.filter(i => i.outcome === "needs_approval").map(i => `| ${i.target} | [#${i.pr?.number}](${i.pr?.url}) | ${shortRule(i.rule)} | ${i.severity} | ${i.gate} |`).join("\n")}`
       : "Nothing is waiting for you.",
     "",
     "## Merged",
     merged > 0
-      ? `| Repo | PR | Rule | Severity | Confirmed fixed by SonarQube |\n|---|---|---|---|---|\n${s.issues.filter(i => i.outcome === "merged").map(i => `| ${i.target} | [#${i.pr?.number}](${i.pr?.url}) | ${i.rule.split("typescript:")[1]} | ${i.severity} | ${i.verified ? "yes" : i.verified === false ? "no" : "not checked"} |`).join("\n")}`
+      ? `| Repo | PR | Rule | Severity | Confirmed fixed by SonarQube |\n|---|---|---|---|---|\n${s.issues.filter(i => i.outcome === "merged").map(i => `| ${i.target} | [#${i.pr?.number}](${i.pr?.url}) | ${shortRule(i.rule)} | ${i.severity} | ${i.verified ? "yes" : i.verified === false ? "no" : "not checked"} |`).join("\n")}`
       : "Nothing was merged tonight.",
     "",
     "## What went wrong",
     (s.issues.filter(i => i.outcome === "failed" || i.outcome === "skipped").length > 0 || s.modelEvents.length > 0 || s.restarts.length > 0)
       ? [
-          ...s.issues.filter(i => i.outcome === "failed" || i.outcome === "skipped").map(i => `- ${i.target} ${i.rule.split("typescript:")[1]} (${i.severity}): ${i.reason}`),
+          ...s.issues.filter(i => i.outcome === "failed" || i.outcome === "skipped").map(i => `- ${i.target} ${shortRule(i.rule)} (${i.severity}): ${i.reason}`),
           ...s.modelEvents.filter(e => e.kind === "exhausted" || e.kind === "none").map(e => `- Model quota: ${e.text}`),
           ...s.restarts.map(r => `- Restart: ${r.text}`)
         ].join("\n")
@@ -79,7 +84,7 @@ export function renderMarkdown(s: NightSummary, ctx: RenderContext): string {
     `| Time | Event |\n|---|---|\n| ${startTime} | Night started (window to ${wib(s.windowEndsAt)}) |`,
     ...s.sweeps.map(sw => {
       const issues = s.issues.filter(i => i.startedAt && new Date(i.startedAt) >= new Date(sw.startedAt) && new Date(i.startedAt) <= (new Date(sw.endedAt || "9999-12-31")));
-      const issueStr = issues.length > 0 ? `: ${issues.map(i => `${i.rule.split("typescript:")[1]} -> ${i.outcome}${i.pr ? `, PR #${i.pr.number}` : ""}`).join("; ")}` : "";
+      const issueStr = issues.length > 0 ? `: ${issues.map(i => `${shortRule(i.rule)} -> ${i.outcome}${i.pr ? `, PR #${i.pr.number}` : ""}`).join("; ")}` : "";
       return `| ${formatTime(sw.startedAt)} | ${sw.target} sweep${issueStr} |`;
     }),
     `| ${endTime} | Idle checks: ${s.idleLines} |`,

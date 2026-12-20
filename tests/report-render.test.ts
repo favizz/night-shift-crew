@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { renderMarkdown, renderHtml, type RenderContext, wib } from "../src/report/render.js";
+import { renderMarkdown, renderHtml, type RenderContext, wib, shortRule } from "../src/report/render.js";
 import type { NightSummary } from "../src/report/parse.js";
 
 describe("report render", () => {
@@ -37,6 +37,21 @@ describe("report render", () => {
     expect(md).toContain("1 merged, 1 waiting for you, 1 not fixed");
     expect(md).toContain("Nothing merged without a passing SonarQube quality gate.");
     expect(md).toContain("00:00 WIB");
+  });
+
+  it("renders non-typescript rules without undefined", () => {
+    const js: NightSummary = {
+      ...summary,
+      issues: summary.issues.map((i) => ({ ...i, rule: "javascript:S2201" }))
+    };
+    const md = renderMarkdown(js, ctx);
+    expect(md).toContain("S2201");
+    expect(md).not.toContain("undefined");
+  });
+
+  it("shortRule strips the language prefix", () => {
+    expect(shortRule("typescript:S6841")).toBe("S6841");
+    expect(shortRule("S1")).toBe("S1");
   });
 
   it("renders html correctly and escapes", () => {
