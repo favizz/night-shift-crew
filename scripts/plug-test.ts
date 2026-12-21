@@ -90,10 +90,14 @@ for (const dir of [dirs.home, dirs.bin, dirs.state, dirs.runs]) fs.mkdirSync(dir
 const agentCallsFile = path.join(dirs.bin, "calls.jsonl");
 const crewOutput = path.join(root, "crew.out");
 
-const cleanEnv = { PATH: process.env.PATH ?? "", HOME: dirs.home, GIT_CONFIG_NOSYSTEM: "1" };
+// The caller's PATH is not passed on: only this Node's directory (the crew and the fake agent run `node`)
+// and fixed system directories.
+const GIT = "/usr/bin/git";
+const SAFE_PATH = [path.dirname(process.execPath), "/usr/bin", "/bin"].join(path.delimiter);
+const cleanEnv = { PATH: SAFE_PATH, HOME: dirs.home, GIT_CONFIG_NOSYSTEM: "1" };
 
 function git(cwd: string, ...args: string[]): string {
-  return execFileSync("git", args, { cwd, env: cleanEnv, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  return execFileSync(GIT, args, { cwd, env: cleanEnv, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 }
 
 function write(file: string, content: string): void {
@@ -123,7 +127,7 @@ function createRepositories(): void {
 function installFakeAgent(): void {
   const agent = path.join(dirs.bin, "tirion");
   fs.copyFileSync(path.join(CREW_DIR, "scripts", "fake-tirion.cjs"), agent);
-  fs.chmodSync(agent, 0o755);
+  fs.chmodSync(agent, 0o700);
   write(path.join(dirs.bin, "fixes.json"), JSON.stringify(Object.fromEntries(PRODUCTS.map((p) => [p.file, [p.smell, p.fix]]))));
 }
 
