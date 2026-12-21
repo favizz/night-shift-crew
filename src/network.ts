@@ -8,6 +8,14 @@ export class NetworkInterruptedError extends Error {
   }
 }
 
+/** A remote service refused for now (rate limit or server error): try again later. */
+export class ServiceUnavailableError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ServiceUnavailableError";
+  }
+}
+
 const NETWORK_ERROR_RE =
   /fetch failed|ENOTFOUND|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|ENETUNREACH|ENETDOWN|EHOSTUNREACH|socket hang up|could not resolve host|network is unreachable/i;
 

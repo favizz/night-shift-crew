@@ -1,5 +1,6 @@
 import { Config } from "./config.js";
 import { Logger } from "./logger.js";
+import { ServiceUnavailableError } from "./network.js";
 import fs from "fs";
 
 export interface SonarIssue {
@@ -231,6 +232,33 @@ export class SonarQubeClient {
     } catch {
       return [];
     }
+  }
+
+  private async getJson<T>(pathAndQuery: string): Promise<T> {
+    const response = await fetch(`${this.config.sonarHostUrl}${pathAndQuery}`, { headers: this.getAuthHeaders() });
+    if (!response.ok) {
+      const message = `SonarQube API returned ${response.status}`;
+      if (response.status === 429 || response.status >= 500) throw new ServiceUnavailableError(message);
+      throw new Error(message);
+    }
+    return (await response.json()) as T;
+  }
+
+  /**
+   * The gate of a pull request, or "NOT_ANALYSED" when its latest analysis is not of `headSha`.
+   * Unlike getQualityGateStatus it throws when SonarQube cannot be asked.
+   */
+  public async getPullRequestGate(pullRequestKey: string, headSha: string): Promise<string> {
+    const project = encodeURIComponent(this.config.sonarProjectKey);
+    const { pullRequests } = await this.getJson<{ pullRequests?: Array<{ key: string; commit?: { sha: string } }> }>(
+      `/api/project_pull_requests/list?project=${project}`
+    );
+    const analysed = pullRequests?.find((pr) => String(pr.key) === pullRequestKey);
+    if (analysed?.commit?.sha !== headSha) return "NOT_ANALYSED";
+    const data = await this.getJson<{ projectStatus?: { status?: string } }>(
+      `/api/qualitygates/project_status?projectKey=${project}&pullRequest=${encodeURIComponent(pullRequestKey)}`
+    );
+    return data.projectStatus?.status ?? "NONE";
   }
 
   public async getQualityGateStatus(

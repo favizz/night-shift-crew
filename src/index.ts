@@ -3,6 +3,10 @@ import { Logger } from "./logger.js";
 import { CheckpointManager } from "./checkpoint.js";
 import { OmegaSonarWorkflow } from "./workflow.js";
 import path from "path";
+import { ShepherdAgent } from "./shepherd.js";
+import { SonarQubeClient } from "./sonarqube.js";
+import { GitHubClient } from "./github.js";
+import { GitWorktreeManager } from "./worktree.js";
 import { acquireLock, releaseLock, findOrphanTirionPids } from "./lock.js";
 import { execFileSync } from "child_process";
 
@@ -91,6 +95,18 @@ async function main() {
   logger.infoLegacy(
     `Workflow finished with phase '${finalState.phase}'. Total fixed: ${finalState.completedIssueKeys.length}, Failed: ${finalState.failedIssueKeys.length}, Remaining: ${finalState.queue.length}`
   );
+
+  if (args.includes("--sweep") && process.env.SHEPHERD !== "off") {
+    const shepherd = new ShepherdAgent({
+      config,
+      logger,
+      github: new GitHubClient(config, logger),
+      sonar: new SonarQubeClient(config, logger),
+      worktrees: new GitWorktreeManager(config, logger),
+    });
+    // A pull request the fixer was interrupted on is still the fixer's.
+    await shepherd.run(finalState.currentPr ? [finalState.currentPr.number] : []);
+  }
 }
 
 if (process.env.NODE_ENV !== "test") {

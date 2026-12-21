@@ -104,17 +104,7 @@ export class GitWorktreeManager {
 
     this.logger.infoLegacy(`Creating git worktree at ${worktreePath} with branch ${branchName}...`);
 
-    const fetchRes = await this.runner(
-      "git",
-      ["fetch", "origin", this.config.baseBranch],
-      this.config.targetRepoPath
-    );
-    if (fetchRes.exitCode !== 0) {
-      const fetchErr = redactSecrets(fetchRes.stderr || fetchRes.stdout, this.config);
-      this.logger.warnLegacy(`base_fetch_failed: ${fetchErr}`);
-      throw new Error("git fetch failed: " + fetchErr);
-    }
-    this.logger.infoLegacy(`base_updated: origin/${this.config.baseBranch}`);
+    await this.fetchOrigin(this.config.baseBranch);
 
     const result = await this.runner(
       "git",
@@ -131,6 +121,22 @@ export class GitWorktreeManager {
       }
     }
 
+    this.linkNodeModules(worktreePath);
+
+    return worktreePath;
+  }
+
+  private async fetchOrigin(...branches: string[]): Promise<void> {
+    const fetchRes = await this.runner("git", ["fetch", "origin", ...branches], this.config.targetRepoPath);
+    if (fetchRes.exitCode !== 0) {
+      const fetchErr = redactSecrets(fetchRes.stderr || fetchRes.stdout, this.config);
+      this.logger.warnLegacy(`base_fetch_failed: ${fetchErr}`);
+      throw new Error("git fetch failed: " + fetchErr);
+    }
+    this.logger.infoLegacy(`base_updated: origin/${this.config.baseBranch}`);
+  }
+
+  private linkNodeModules(worktreePath: string): void {
     const targetNodeModules = path.join(this.config.targetRepoPath, "node_modules");
     const worktreeNodeModules = path.join(worktreePath, "node_modules");
 
@@ -138,8 +144,48 @@ export class GitWorktreeManager {
       this.logger.infoLegacy(`Symlinking node_modules from target repo to worktree...`);
       fs.symlinkSync(targetNodeModules, worktreeNodeModules, "dir");
     }
+  }
 
-    return worktreePath;
+  /** The commit origin/<base> points at, after fetching it. */
+  public async fetchBaseSha(): Promise<string> {
+    await this.fetchOrigin(this.config.baseBranch);
+    const result = await this.runner("git", ["rev-parse", `origin/${this.config.baseBranch}`], this.config.targetRepoPath);
+    return result.stdout.trim();
+  }
+
+  /**
+   * A detached worktree at a pull request's head with the current origin/<base> merged into it. The
+   * merge stays local. `conflicts` names the files that could not be merged.
+   */
+  public async createPrWorktree(
+    prNumber: number,
+    branchName: string,
+    headSha: string
+  ): Promise<{ path: string; conflicts: string[] }> {
+    const worktreePath = this.getWorktreePath(`shepherd-pr-${prNumber}`);
+    if (fs.existsSync(worktreePath)) await this.removeWorktree(worktreePath);
+    await this.runner("git", ["worktree", "prune"], this.config.targetRepoPath);
+    await this.fetchOrigin(this.config.baseBranch, branchName);
+
+    const added = await this.runner("git", ["worktree", "add", "--detach", worktreePath, headSha], this.config.targetRepoPath);
+    if (added.exitCode !== 0) {
+      throw new Error("git worktree add failed: " + redactSecrets(added.stderr || added.stdout, this.config));
+    }
+    this.linkNodeModules(worktreePath);
+
+    const merge = await this.runner(
+      "git",
+      ["-c", "user.name=Night Shift Crew", "-c", "user.email=night-shift@localhost", "merge", "--no-edit", `origin/${this.config.baseBranch}`],
+      worktreePath
+    );
+    if (merge.exitCode === 0) return { path: worktreePath, conflicts: [] };
+
+    const unmerged = await this.runner("git", ["diff", "--name-only", "--diff-filter=U"], worktreePath);
+    const conflicts = unmerged.stdout.split("\n").filter(Boolean);
+    if (conflicts.length === 0) {
+      throw new Error("git merge failed: " + redactSecrets(merge.stderr || merge.stdout, this.config));
+    }
+    return { path: worktreePath, conflicts };
   }
 
   public async resetWorktree(worktreePath: string): Promise<void> {
