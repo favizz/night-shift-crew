@@ -14,6 +14,8 @@ export interface Config {
   gatePollMs: number;
   baseBranch: string;
   testCommand: string;
+  /** Runs the tests with coverage. Without it coverage is unknown and nothing is merged automatically. */
+  coverageCommand?: string;
   maxDiffLines: number;
 }
 
@@ -37,6 +39,7 @@ export function loadConfig(overrideEnv?: Record<string, string>): Config {
   const baseBranch = env.BASE_BRANCH || "main";
   const testCommand = env.TEST_COMMAND || "npm test";
   const maxDiffLines = Number.parseInt(env.MAX_DIFF_LINES || "20", 10);
+  const coverageCommand = env.COVERAGE_COMMAND || undefined;
 
   return {
     geminiApiKey,
@@ -52,6 +55,7 @@ export function loadConfig(overrideEnv?: Record<string, string>): Config {
     gatePollMs,
     baseBranch,
     testCommand,
+    coverageCommand,
     maxDiffLines,
   };
 }

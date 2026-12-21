@@ -20,6 +20,7 @@ interface Target {
   targetRepoPath: string;
   baseBranch: string;
   testCommand: string;
+  coverageCommand?: string;
 }
 
 interface NightConfig {
@@ -201,19 +202,24 @@ export class NightScheduler {
   }
 }
 
-async function runSweep(target: Target): Promise<number> {
-  const stateDir = process.env.STATE_DIR || "./state";
-  const expandedPath = target.targetRepoPath.replace(/^~/, os.homedir());
-  const env = {
-    ...process.env,
+/** The environment of one target's sweep. */
+export function sweepEnv(target: Target, stateDir: string, base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return {
+    ...base,
     SONAR_PROJECT_KEY: target.sonarProjectKey,
     REPO_FULL_NAME: target.repoFullName,
-    TARGET_REPO_PATH: expandedPath,
+    TARGET_REPO_PATH: target.targetRepoPath.replace(/^~/, os.homedir()),
     BASE_BRANCH: target.baseBranch,
     TEST_COMMAND: target.testCommand,
+    // Always set, so a target without one never inherits another's.
+    COVERAGE_COMMAND: target.coverageCommand ?? "",
     STATE_DIR: path.join(stateDir, target.name),
     MODELS_STATE_FILE: path.join(stateDir, "models.json"),
   };
+}
+
+async function runSweep(target: Target): Promise<number> {
+  const env = sweepEnv(target, process.env.STATE_DIR || "./state", process.env);
   return new Promise((resolve) => {
     const cp = spawn(process.execPath, [
       "node_modules/tsx/dist/cli.mjs",

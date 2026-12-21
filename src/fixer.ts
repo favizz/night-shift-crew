@@ -9,10 +9,22 @@ import { NoModelAvailableError } from "./models.js";
 import { acceptFix } from "./acceptance.js";
 import { IssueStages, discardIssueWorkflow, runIssueWorkflow } from "./issue-workflow.js";
 import { NetworkGuard, NetworkInterruptedError, isNetworkError } from "./network.js";
+import { LineCoverage, MergeDecision, changedNewLines, decideMerge, uncoveredChangedLines } from "./proof.js";
+import { Review, reviewChange } from "./reviewer.js";
+import { getFilePathFromComponent } from "./sonar-path.js";
+import type { SonarIssue } from "./sonarqube.js";
 
 export interface FixerOptions {
   maxIssuesToFix?: number;
   skipMergeOnQgFailure?: boolean;
+}
+
+/** What was established about one pull request before deciding whether to merge it. */
+interface MergeProof extends MergeDecision {
+  path: string;
+  headSha: string;
+  coverage: LineCoverage | null;
+  review: Review | null;
 }
 
 export class FixerAgent implements IssueStages {
@@ -22,7 +34,8 @@ export class FixerAgent implements IssueStages {
   private githubClient: GitHubClient;
   private worktreeManager: GitWorktreeManager;
   private checkpointManager: CheckpointManager;
-  private allowlist: string[];
+  /** Null when config/denylist.json cannot be read; then nothing is merged automatically. */
+  private denylist: string[] | null = null;
   private network: NetworkGuard;
   private networkRetries = new Map<string, number>();
   /** True while the worktree was just created or reset and Tirion has not edited it. */
@@ -52,13 +65,11 @@ export class FixerAgent implements IssueStages {
         deadline: Number.isNaN(endsAt) ? null : endsAt,
       });
     
-    // Load allowlist
     try {
-        const allowlistPath = "./config/allowlist.json";
-        const content = fs.readFileSync(allowlistPath, "utf-8");
-        this.allowlist = JSON.parse(content).allowlist;
+      const { rules } = JSON.parse(fs.readFileSync("./config/denylist.json", "utf-8"));
+      if (Array.isArray(rules)) this.denylist = rules;
     } catch {
-        this.allowlist = [];
+      // Left null.
     }
   }
 
@@ -330,7 +341,7 @@ export class FixerAgent implements IssueStages {
           issue.line ? `- **Line:** ${issue.line}` : "",
           `- **Severity:** ${issue.severity}`,
           ``,
-          `Fix written by Tirion. Accepted by the Omega acceptance gate: small change, real change, tests pass. Merges only if the SonarQube quality gate passes.`,
+          `Fix written by Tirion. Accepted by the Omega acceptance gate: small change, real change, tests pass. Merges automatically only if the change is proven: quality gate OK, changed lines run by the tests, and a second reviewer finds no flaw.`,
         ].join("\n");
 
         const prResult = await this.githubClient.createPullRequest({
@@ -408,6 +419,74 @@ export class FixerAgent implements IssueStages {
       }
   }
 
+  /** Collect coverage, run the reviewer, and decide. The quality gate has already passed here. */
+  private async proveChange(state: WorkflowCheckpointState, issue: SonarIssue, prNumber: number): Promise<MergeProof> {
+    const worktreePath = state.currentWorktreePath!;
+    const headSha = await this.worktreeManager.getHeadCommitSha(worktreePath);
+    const change = await this.worktreeManager.getPrChange(worktreePath);
+    if (!change) {
+      const path = getFilePathFromComponent(issue.component);
+      const reasons = ["the pull request diff could not be read"];
+      return { merge: false, reasons, path, headSha, coverage: null, review: null };
+    }
+
+    const oneFile = change.files.length === 1;
+    const path = oneFile ? change.files[0] : getFilePathFromComponent(issue.component);
+
+    let coverage: LineCoverage | null = null;
+    if (oneFile) {
+      try {
+        const lcov = await this.worktreeManager.coverageForFile(worktreePath, path);
+        if (lcov !== null) coverage = uncoveredChangedLines(lcov, path, changedNewLines(change.unifiedDiff));
+      } catch (err: unknown) {
+        this.logger.warnLegacy(`coverage_failed: PR #${prNumber} ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+
+    const review = await reviewChange({
+      prNumber,
+      request: {
+        task: `Fix only the SonarQube issue ${issue.rule} at ${path}:${issue.line}: ${issue.message}. Do not change behaviour.`,
+        claimedSolution: "The workspace diff fixes this issue and changes nothing else.",
+        diff: change.unifiedDiff,
+      },
+      ask: (prompt) => this.worktreeManager.runTirionReview(worktreePath, prompt, `PR #${prNumber}`),
+      logger: this.logger,
+    });
+
+    const { reasons } = decideMerge({
+      rule: issue.rule,
+      path,
+      denylist: this.denylist ?? [],
+      diffLines: change.linesChanged,
+      maxAutoLines: Number(process.env.MAX_AUTO_MERGE_LINES || "10"),
+      coverage,
+      gate: "OK",
+      review,
+    });
+    if (!oneFile) reasons.unshift(`the pull request changes ${change.files.length} files, not exactly one`);
+    if (!this.denylist) reasons.unshift("config/denylist.json could not be read");
+
+    return { merge: reasons.length === 0, reasons, path, headSha, coverage, review };
+  }
+
+  private async commentProof(state: WorkflowCheckpointState, prNumber: number, proof: MergeProof): Promise<void> {
+    const id = `${prNumber}:${proof.merge}`;
+    if (state.proofComment === id) return;
+    const body = proof.merge
+      ? [
+          "## Proven: merging automatically",
+          `- **Changed executable lines run by the tests:** ${proof.coverage!.covered.join(", ")} in \`${proof.path}\``,
+          `- **Reviewer verdict:** ${proof.review!.verdict}`,
+          "- **SonarQube quality gate:** OK",
+        ]
+      : ["## Not merged automatically: needs approval", ...proof.reasons.map((reason) => `- ${reason}`)];
+    if (await this.githubClient.commentOnPullRequest(prNumber, body.join("\n"))) {
+      state.proofComment = id;
+      this.checkpointManager.save(state);
+    }
+  }
+
   // 7. Stage: Merge Pull Request
   public async mergeDecision(state: WorkflowCheckpointState): Promise<void> {
       if (state.currentStage === "quality_gate_passed") {
@@ -437,19 +516,26 @@ export class FixerAgent implements IssueStages {
             await this.githubClient.addLabel(prNumber!, "needs-approval");
             await this.finishIssue(state, issue.key, "needs_approval", "merge_mode off");
             return;
-        } else if (mergeMode === "auto-safe" && !this.allowlist.includes(issue.rule)) {
-            await this.githubClient.addLabel(prNumber!, "needs-approval");
-            await this.finishIssue(state, issue.key, "needs_approval", `rule ${issue.rule} not in allowlist`);
-            return;
         } else {
+            const proof = await this.proveChange(state, issue, prNumber!);
+            this.logger.infoLegacy(
+              `merge_proof: PR #${prNumber} merge=${proof.merge} reasons=${proof.reasons.join("; ") || "-"}`
+            );
+            await this.commentProof(state, prNumber!, proof);
+            if (!proof.merge) {
+                await this.githubClient.addLabel(prNumber!, "needs-approval");
+                await this.finishIssue(state, issue.key, "needs_approval", proof.reasons[0]);
+                return;
+            }
             mergeResult = await this.githubClient.mergePullRequest(
                 prNumber!,
-                `fix(sonarqube): resolve ${issue.key}`
+                `fix(sonarqube): resolve ${issue.key}`,
+                proof.headSha
             );
             if (!mergeResult && (await this.ensureOnline("merge"))) {
                 mergeResult =
                     (await this.githubClient.isPullRequestMerged(prNumber!)) ||
-                    (await this.githubClient.mergePullRequest(prNumber!, `fix(sonarqube): resolve ${issue.key}`));
+                    (await this.githubClient.mergePullRequest(prNumber!, `fix(sonarqube): resolve ${issue.key}`, proof.headSha));
             }
             if (!mergeResult) {
                 this.logger.warnLegacy(`merge_failed: Could not automatically merge PR #${prNumber}`);

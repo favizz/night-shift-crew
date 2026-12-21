@@ -28,6 +28,8 @@ export interface WorkflowCheckpointState {
   currentBranch?: string;
   currentPr?: { number: number; url: string } | null;
   gateRetries: number;
+  /** The last merge proof posted as a PR comment, so a resumed run does not post it twice. */
+  proofComment?: string;
   completedIssueKeys: string[];
   failedIssueKeys: string[];
   waitingIssueKeys?: string[];

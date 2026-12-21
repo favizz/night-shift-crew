@@ -4,7 +4,18 @@ Automated SonarQube fixer.
 
 ## Configuration
 
-The `config/allowlist.json` file contains rules that are automatically merged. Other rules will be labeled `needs-approval` and will require human review. This ensures that only mechanical, non-behavioral changes are automatically merged.
+A pull request is merged automatically only when the change is proven:
+
+- the rule is not listed in `config/denylist.json`;
+- the change is in one product-code file (not tests, examples, docs, scripts, benchmarks or `*.d.ts`);
+- it is at most `MAX_AUTO_MERGE_LINES` lines (default 10);
+- coverage is known, the tests run at least one changed executable line and miss none;
+- the SonarQube quality gate is OK;
+- a second Tirion session in Ask mode, asked to refute the change, answers that it is correct.
+
+Anything else is labeled `needs-approval`, with the reasons in a PR comment. `MERGE_MODE=off` disables merging. `config/allowlist.json` no longer decides what is merged.
+
+Coverage comes from `COVERAGE_COMMAND` (`coverageCommand` in `config/targets.json`), a Vitest command that writes an `lcov` report. A target without one is never merged automatically.
 
 ## Setup
 
@@ -50,6 +61,6 @@ The `config/allowlist.json` file contains rules that are automatically merged. O
   4. Commits and pushes the fix to a new branch.
   5. Opens a Pull Request.
   6. Polls the SonarQube Quality Gate status on the PR.
-  7. Merges upon success and cleans up the worktree.
+  7. Merges only a proven change (see Configuration), otherwise asks for approval, and cleans up the worktree.
 - **Checkpointing**: Every state change is saved atomically to `checkpoint.json` on disk, allowing crash recovery and resumption.
 - **Logs**: Detailed, timestamped logs are written to the `runs/` directory, with secrets automatically redacted.

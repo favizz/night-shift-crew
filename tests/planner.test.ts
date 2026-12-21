@@ -36,6 +36,27 @@ describe('PlannerAgent', () => {
     expect(mockLogger.infoLegacy).toHaveBeenCalledWith(expect.stringContaining('skipped_issue: ISSUE-1'));
   });
 
+  it('should queue product code first by severity, then everything else by severity', async () => {
+    const issue = (key: string, file: string, severity: string) => ({ key, component: `p:${file}`, severity });
+    const issues = [
+        issue('test-blocker', 'src/a.test.ts', 'BLOCKER'),
+        issue('src-minor', 'src/a.ts', 'MINOR'),
+        issue('bench-minor', 'benchmarks/b.ts', 'MINOR'),
+        issue('src-major', 'src/b.ts', 'MAJOR'),
+    ];
+    const planner = new PlannerAgent(
+        {} as Config,
+        { infoLegacy: vi.fn(), log: vi.fn() } as unknown as Logger,
+        { fetchOpenCodeSmells: vi.fn().mockResolvedValue(issues) } as any,
+        { save: vi.fn() } as any
+    );
+
+    const state = { completedIssueKeys: [], failedIssueKeys: [] } as any;
+    await planner.plan(state);
+
+    expect(state.queue.map((i: any) => i.key)).toEqual(['src-major', 'src-minor', 'test-blocker', 'bench-minor']);
+  });
+
   it('should not queue an issue whose key is in waitingIssueKeys', async () => {
     const mockLogger = { infoLegacy: vi.fn(), log: vi.fn() } as unknown as Logger;
     const planner = new PlannerAgent(

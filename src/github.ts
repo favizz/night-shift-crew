@@ -96,6 +96,22 @@ export class GitHubClient {
     this.logger.infoLegacy(`Added label '${label}' to PR #${pullNumber}`);
   }
 
+  public async commentOnPullRequest(pullNumber: number, body: string): Promise<boolean> {
+    const { repoFullName } = this.config;
+    const url = `https://api.github.com/repos/${repoFullName}/issues/${pullNumber}/comments`;
+    const response = await fetch(url, {
+      method: "POST",
+      headers: this.getAuthHeaders(),
+      body: JSON.stringify({ body }),
+    });
+    if (!response.ok) {
+      this.logger.warnLegacy(`GitHub API PR comment returned ${response.status}: ${await response.text()}`);
+      return false;
+    }
+    this.logger.infoLegacy(`Commented on PR #${pullNumber}`);
+    return true;
+  }
+
   public async createPullRequest(params: {
     title: string;
     head: string;
@@ -144,7 +160,8 @@ export class GitHubClient {
     }
   }
 
-  public async mergePullRequest(pullNumber: number, commitMsg?: string): Promise<boolean> {
+  /** With `headSha`, GitHub refuses the merge when the pull request has moved past that commit. */
+  public async mergePullRequest(pullNumber: number, commitMsg?: string, headSha?: string): Promise<boolean> {
     const { repoFullName } = this.config;
     const url = `https://api.github.com/repos/${repoFullName}/pulls/${pullNumber}/merge`;
 
@@ -157,6 +174,7 @@ export class GitHubClient {
         body: JSON.stringify({
           commit_title: commitMsg || `fix(sonarqube): auto-merge PR #${pullNumber}`,
           merge_method: "squash",
+          ...(headSha ? { sha: headSha } : {}),
         }),
       });
 

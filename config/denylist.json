@@ -1,0 +1,4 @@
+{
+  "comment": "Rules that are never merged automatically. typescript:S6544 was merged once and then reverted.",
+  "rules": ["typescript:S6544"]
+}

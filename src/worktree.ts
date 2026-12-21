@@ -1,5 +1,6 @@
 import { execFile } from "child_process";
 import fs from "fs";
+import os from "os";
 import path from "path";
 import { promisify } from "util";
 import { CommandSubagentRunner, createShellSubagentProfile, LocalSandbox, InMemoryTraceSink } from "@future-agi/omega-core";
@@ -10,14 +11,19 @@ import { SonarIssue } from "./sonarqube.js";
 import { getFilePathFromComponent } from "./sonar-path.js";
 import type { FixCandidate } from "./acceptance.js";
 
-// ... (other imports)
-
 const execFileAsync = promisify(execFile);
 
 export interface CommandResult {
   stdout: string;
   stderr: string;
   exitCode: number;
+}
+
+/** The whole change a pull request would merge. */
+export interface PrChange {
+  files: string[];
+  linesChanged: number;
+  unifiedDiff: string;
 }
 
 export type CommandRunner = (
@@ -142,6 +148,59 @@ export class GitWorktreeManager {
   }
 
   public async runTirionFix(worktreePath: string, issue: SonarIssue, extraTask?: string): Promise<boolean> {
+    const task = [
+      `Fix only this one SonarQube issue at ${this.issueFilePath(issue)}:${issue.line}.`,
+      `Edit only lines near line ${issue.line} (within 10 lines).`,
+      `Do not reformat, rename, or touch any other code. Make the smallest possible change.`,
+      `- Rule: ${issue.rule}`,
+      `- Description: ${issue.message}`,
+      `First call the SonarQube MCP tool show_rule with rule key ${issue.rule} and follow its "How to fix" guidance. You may also use search_sonar_issues_in_projects to see the issue in context. You cannot change issue statuses; fix the code.`,
+      extraTask || "",
+      `To check your change, run: CI=true ${this.config.testCommand}. That is the project's full test suite; it must pass. A source file has no tests of its own, so do not pass the source file to the test runner. Never run a command in watch mode.`,
+      `When done, stop.`
+    ]
+      .filter(Boolean)
+      .join("\n");
+
+    const reply = await this.runTirionSession(worktreePath, {
+      role: "fixer",
+      subject: `issue ${issue.key}`,
+      task,
+      args: ["--format", "result-json", "--timeout", "600", "--access", "workspace"],
+      env: { SONAR_TOKEN: this.config.sonarToken },
+    });
+    return reply !== null;
+  }
+
+  /**
+   * A second, separate Tirion session in Ask mode, which cannot edit. Returns what it answered, or
+   * null when it could not run. It gets SONAR_TOKEN like the fixer, because a required SonarQube MCP
+   * server stops a session from starting without it. The answer can reach a pull request comment, so
+   * secrets are redacted from it.
+   */
+  public async runTirionReview(worktreePath: string, prompt: string, subject: string): Promise<string | null> {
+    const reply = await this.runTirionSession(worktreePath, {
+      role: "reviewer",
+      subject,
+      task: prompt,
+      args: ["--mode", "ask", "--timeout", "600"],
+      env: { SONAR_TOKEN: this.config.sonarToken },
+    });
+    return reply === null ? null : redactSecrets(reply, this.config);
+  }
+
+  /** Run one Tirion session, moving down the model chain on quota errors and repeated failures. */
+  private async runTirionSession(
+    worktreePath: string,
+    session: {
+      role: "fixer" | "reviewer";
+      subject: string;
+      task: string;
+      args: string[];
+      env: Record<string, string>;
+    }
+  ): Promise<string | null> {
+    const { role, subject, task } = session;
     let attempts = 0;
     while (attempts < 10) {
       const model = this.modelChain.current();
@@ -154,33 +213,16 @@ export class GitWorktreeManager {
       const { provider, model: modelId } = parseModelEntry(model, process.env.MODEL_PROVIDER || "google");
 
       attempts++;
-      this.logger.infoLegacy(`model_use: ${provider}/${modelId} for issue ${issue.key}`);
+      this.logger.infoLegacy(`model_use: ${provider}/${modelId} for ${role === "fixer" ? "" : "review of "}${subject}`);
 
-      const task = [
-        `Fix only this one SonarQube issue at ${this.issueFilePath(issue)}:${issue.line}.`,
-        `Edit only lines near line ${issue.line} (within 10 lines).`,
-        `Do not reformat, rename, or touch any other code. Make the smallest possible change.`,
-        `- Rule: ${issue.rule}`,
-        `- Description: ${issue.message}`,
-        `First call the SonarQube MCP tool show_rule with rule key ${issue.rule} and follow its "How to fix" guidance. You may also use search_sonar_issues_in_projects to see the issue in context. You cannot change issue statuses; fix the code.`,
-        extraTask || "",
-        `To check your change, run: CI=true ${this.config.testCommand}. That is the project's full test suite; it must pass. A source file has no tests of its own, so do not pass the source file to the test runner. Never run a command in watch mode.`,
-        `When done, stop.`
-      ]
-        .filter(Boolean)
-        .join("\n");
-
-      this.logger.infoLegacy(`Invoking Omega subagent Tirion fixer on worktree ${worktreePath} for issue ${issue.key}...`);
+      this.logger.infoLegacy(`Invoking Omega subagent Tirion ${role} on worktree ${worktreePath} for ${subject}...`);
 
       const trace = new InMemoryTraceSink();
       const profile = createShellSubagentProfile({
         id: "tirion",
-        name: "Tirion fixer",
+        name: `Tirion ${role}`,
         command: process.env.TIRION_BIN ?? `${process.env.HOME}/.local/bin/tirion`,
-        args: [
-          "--build-base-model", modelId,
-          "--prompt", "-", "--format", "result-json", "--timeout", "600", "--access", "workspace", "-C", worktreePath
-        ],
+        args: ["--build-base-model", modelId, "--prompt", "-", ...session.args, "-C", worktreePath],
         env: {
           HOME: process.env.HOME || "",
           PATH: process.env.PATH || "",
@@ -189,7 +231,9 @@ export class GitWorktreeManager {
           LOGNAME: process.env.LOGNAME || "",
           TIRION_BUILD_PROVIDER_PROFILE: provider,
           TIRION_BUILD_BASE_MODEL: modelId,
-          SONAR_TOKEN: this.config.sonarToken,
+          // Ask mode has a model role of its own; keep it on the chain's model.
+          TIRION_ASK_BASE_MODEL: modelId,
+          ...session.env,
           CI: "true",
         },
         timeoutMs: 900000
@@ -201,7 +245,7 @@ export class GitWorktreeManager {
         profile,
         sandbox: new LocalSandbox({ mode: "local", root: worktreePath, inheritEnv: false }),
         trace,
-        parent: { agentId: "fixer" }
+        parent: { agentId: role }
       });
 
       if (result.status !== "succeeded") {
@@ -226,16 +270,58 @@ export class GitWorktreeManager {
           .slice(-4)
           .join(" | ")
           .slice(0, 600);
-        this.logger.warnLegacy(`Tirion fixer failed for issue ${issue.key}. Status: ${result.status}. ${redactSecrets(why, this.config)}`);
-        return false;
+        this.logger.warnLegacy(`Tirion ${role} failed for ${subject}. Status: ${result.status}. ${redactSecrets(why, this.config)}`);
+        return null;
       }
 
       this.failureBreaker.record(model, true);
-      this.logger.infoLegacy(`Tirion fixer completed successfully for issue ${issue.key}.`);
+      this.logger.infoLegacy(`Tirion ${role} completed successfully for ${subject}.`);
       this.logger.debugLegacy(`Trace: ${JSON.stringify(trace.events)}`);
-      return true;
+      return result.stdout ?? "";
     }
-    return false;
+    return null;
+  }
+
+  /** Every commit since the base branch, as one diff. Null when git cannot tell. */
+  public async getPrChange(worktreePath: string): Promise<PrChange | null> {
+    const range = `origin/${this.config.baseBranch}...HEAD`;
+    const numstat = await this.runner("git", ["diff", "--no-renames", "--numstat", range], worktreePath);
+    const full = await this.runner("git", ["diff", "--no-renames", "--no-ext-diff", range], worktreePath);
+    if (numstat.exitCode !== 0 || full.exitCode !== 0) return null;
+    const files: string[] = [];
+    let linesChanged = 0;
+    for (const line of numstat.stdout.split("\n")) {
+      const [added, deleted, file] = line.split("\t");
+      if (file === undefined) continue;
+      files.push(file);
+      linesChanged += (Number.parseInt(added, 10) || 0) + (Number.parseInt(deleted, 10) || 0);
+    }
+    return { files, linesChanged, unifiedDiff: redactSecrets(full.stdout, this.config) };
+  }
+
+  /** The lcov report of the tests for one file, or null when there is no coverage command or no report. */
+  public async coverageForFile(worktreePath: string, file: string): Promise<string | null> {
+    const command = this.config.coverageCommand?.trim();
+    if (!command) return null;
+    const reportsDir = fs.mkdtempSync(path.join(os.tmpdir(), "night-coverage-"));
+    try {
+      const [cmd, ...args] = command.split(/\s+/);
+      this.logger.infoLegacy(`Collecting coverage of ${file} in worktree ${worktreePath}...`);
+      const result = await this.runner(
+        cmd,
+        [...args, `--coverage.reportsDirectory=${reportsDir}`, `--coverage.include=${file}`],
+        worktreePath,
+        { CI: "true" }
+      );
+      const report = path.join(reportsDir, "lcov.info");
+      if (!fs.existsSync(report)) {
+        this.logger.warnLegacy(`coverage_missing: no report for ${file} (exit code ${result.exitCode})`);
+        return null;
+      }
+      return fs.readFileSync(report, "utf8");
+    } finally {
+      fs.rmSync(reportsDir, { recursive: true, force: true });
+    }
   }
 
   /** Measure what Tirion changed, without changing anything. */
