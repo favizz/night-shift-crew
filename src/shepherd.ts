@@ -5,7 +5,7 @@
 import fs from "fs";
 import path from "path";
 import type { Config } from "./config.js";
-import type { GitHubClient, OpenPullRequest } from "./github.js";
+import { githubApiUrl, type GitHubClient, type OpenPullRequest } from "./github.js";
 import { discardIssueWorkflow, runDurableWorkflow } from "./issue-workflow.js";
 import type { Logger } from "./logger.js";
 import { loadDenylist, proveMerge } from "./merge-proof.js";
@@ -83,7 +83,7 @@ export class ShepherdAgent {
     this.workDir = path.join(deps.config.stateDir, "omega");
     this.network =
       deps.network ??
-      new NetworkGuard({ urls: ["https://api.github.com", deps.config.sonarHostUrl], log: (m) => deps.logger.warnLegacy(m) });
+      new NetworkGuard({ urls: [githubApiUrl(), deps.config.sonarHostUrl], log: (m) => deps.logger.warnLegacy(m) });
   }
 
   /** One sweep. Never throws for a remote failure; `skip` names pull requests the fixer still works on. */

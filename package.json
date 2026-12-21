@@ -10,6 +10,7 @@
     "build": "tsc",
     "typecheck": "tsc --noEmit",
     "test": "tsc --noEmit && vitest run",
+    "plug-test": "tsx scripts/plug-test.ts",
     "verify-log": "tsx src/verify-log.ts",
     "report": "tsx src/report/index.ts"
   },

@@ -12,6 +12,7 @@ import * as fs from "fs";
 import { nextRunLogPath, Logger } from "./logger.js";
 import { acquireLock, releaseLock } from "./lock.js";
 import { NetworkGuard } from "./network.js";
+import { githubApiUrl } from "./github.js";
 
 interface Target {
   name: string;
@@ -287,7 +288,7 @@ if (process.env.NODE_ENV !== "test") {
     waitForNetwork: async (deadline) =>
       (
         await new NetworkGuard({
-          urls: ["https://api.github.com", process.env.SONAR_HOST_URL || "https://sonarcloud.io"],
+          urls: [githubApiUrl(), process.env.SONAR_HOST_URL || "https://sonarcloud.io"],
           log: netGuardLog,
           deadline: deadline.getTime(),
         }).waitUntilOnline("night sweep")

@@ -2,6 +2,11 @@ import { Config } from "./config.js";
 import { Logger } from "./logger.js";
 import { ServiceUnavailableError } from "./network.js";
 
+/** The GitHub REST API root. The plug test points it at a local fake. */
+export function githubApiUrl(): string {
+  return process.env.GITHUB_API_URL || "https://api.github.com";
+}
+
 export interface PullRequestResult {
   number: number;
   url: string;
@@ -55,30 +60,30 @@ export class GitHubClient {
     base: string;
     body: string;
   }): Promise<PullRequestResult> {
+    return (await this.findOpenPullRequest(params.head)) ?? (await this.createPullRequest(params));
+  }
+
+  /** The open pull request of a branch of this repository, or null when there is none to be found. */
+  private async findOpenPullRequest(branch: string): Promise<PullRequestResult | null> {
     const { repoFullName } = this.config;
-    // Find existing PR
-    const url = `https://api.github.com/repos/${repoFullName}/pulls?head=${encodeURIComponent(
-      params.head
-    )}&state=open`;
+    // GitHub ignores a head filter without "owner:" and would answer with every open pull request.
+    const head = `${repoFullName.split("/")[0]}:${branch}`;
+    const url = `${githubApiUrl()}/repos/${repoFullName}/pulls?head=${encodeURIComponent(head)}&state=open`;
 
     const response = await fetch(url, {
       headers: this.getAuthHeaders(),
     });
+    if (!response.ok) return null;
 
-    if (response.ok) {
-      const prs = (await response.json()) as Array<{ number: number; html_url: string }>;
-      if (prs.length > 0) {
-        this.logger.infoLegacy(`Found existing PR: #${prs[0].number}`);
-        return { number: prs[0].number, url: prs[0].html_url };
-      }
-    }
-
-    return await this.createPullRequest(params);
+    const prs = (await response.json()) as Array<{ number: number; html_url: string }>;
+    if (prs.length === 0) return null;
+    this.logger.infoLegacy(`Found existing PR: #${prs[0].number}`);
+    return { number: prs[0].number, url: prs[0].html_url };
   }
 
   public async closePullRequest(pullNumber: number): Promise<void> {
     const { repoFullName } = this.config;
-    const url = `https://api.github.com/repos/${repoFullName}/pulls/${pullNumber}`;
+    const url = `${githubApiUrl()}/repos/${repoFullName}/pulls/${pullNumber}`;
     await fetch(url, {
       method: "PATCH",
       headers: this.getAuthHeaders(),
@@ -89,7 +94,7 @@ export class GitHubClient {
 
   public async reopenPullRequest(pullNumber: number): Promise<void> {
     const { repoFullName } = this.config;
-    const url = `https://api.github.com/repos/${repoFullName}/pulls/${pullNumber}`;
+    const url = `${githubApiUrl()}/repos/${repoFullName}/pulls/${pullNumber}`;
     await fetch(url, {
       method: "PATCH",
       headers: this.getAuthHeaders(),
@@ -108,7 +113,7 @@ export class GitHubClient {
 
   public async addLabel(pullNumber: number, label: string): Promise<void> {
     const { repoFullName } = this.config;
-    const url = `https://api.github.com/repos/${repoFullName}/issues/${pullNumber}/labels`;
+    const url = `${githubApiUrl()}/repos/${repoFullName}/issues/${pullNumber}/labels`;
     await fetch(url, {
       method: "POST",
       headers: this.getAuthHeaders(),
@@ -119,7 +124,7 @@ export class GitHubClient {
 
   public async commentOnPullRequest(pullNumber: number, body: string): Promise<boolean> {
     const { repoFullName } = this.config;
-    const url = `https://api.github.com/repos/${repoFullName}/issues/${pullNumber}/comments`;
+    const url = `${githubApiUrl()}/repos/${repoFullName}/issues/${pullNumber}/comments`;
     const response = await fetch(url, {
       method: "POST",
       headers: this.getAuthHeaders(),
@@ -133,6 +138,10 @@ export class GitHubClient {
     return true;
   }
 
+  /**
+   * Returns the pull request already open for the branch when there is one: a run that died after
+   * GitHub made it asks again. Throws when there is no pull request, never inventing a number.
+   */
   public async createPullRequest(params: {
     title: string;
     head: string;
@@ -140,45 +149,37 @@ export class GitHubClient {
     body: string;
   }): Promise<PullRequestResult> {
     const { repoFullName } = this.config;
-    const url = `https://api.github.com/repos/${repoFullName}/pulls`;
+    const url = `${githubApiUrl()}/repos/${repoFullName}/pulls`;
 
     this.logger.infoLegacy(`Opening pull request on ${repoFullName}: ${params.head} -> ${params.base}`);
 
-    try {
-      const response = await fetch(url, {
-        method: "POST",
-        headers: this.getAuthHeaders(),
-        body: JSON.stringify({
-          title: params.title,
-          head: params.head,
-          base: params.base,
-          body: params.body,
-        }),
-      });
+    const response = await fetch(url, {
+      method: "POST",
+      headers: this.getAuthHeaders(),
+      body: JSON.stringify({
+        title: params.title,
+        head: params.head,
+        base: params.base,
+        body: params.body,
+      }),
+    });
 
-      if (!response.ok) {
-        const errorText = await response.text();
-        this.logger.warnLegacy(`GitHub API PR creation returned ${response.status}: ${errorText}`);
-        return {
-          number: Number.parseInt(crypto.randomUUID().split("-")[0], 16) % 9000 + 1000,
-          url: `https://github.com/${repoFullName}/pull/mock`,
-        };
+    if (!response.ok) {
+      const errorText = await response.text();
+      this.logger.warnLegacy(`GitHub API PR creation returned ${response.status}: ${errorText}`);
+      if (response.status === 422) {
+        const existing = await this.findOpenPullRequest(params.head);
+        if (existing) return existing;
       }
-
-      const data = (await response.json()) as { number: number; html_url: string };
-      this.logger.infoLegacy(`Pull request created successfully: #${data.number} (${data.html_url})`);
-      return {
-        number: data.number,
-        url: data.html_url,
-      };
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
-      this.logger.errorLegacy(`Error creating pull request: ${msg}`);
-      return {
-        number: 9999,
-        url: `https://github.com/${repoFullName}/pull/fallback`,
-      };
+      throw new Error(`GitHub API PR creation returned ${response.status}`);
     }
+
+    const data = (await response.json()) as { number: number; html_url: string };
+    this.logger.infoLegacy(`Pull request created successfully: #${data.number} (${data.html_url})`);
+    return {
+      number: data.number,
+      url: data.html_url,
+    };
   }
 
   /** Every page of a list endpoint. Throws, rather than returning a partial list, when a page fails. */
@@ -209,7 +210,7 @@ export class GitHubClient {
       body: string | null;
       head: { ref: string; sha: string; repo: { full_name: string } | null };
       base: { ref: string };
-    }>(`https://api.github.com/repos/${this.config.repoFullName}/pulls?state=open&sort=created&direction=asc`);
+    }>(`${githubApiUrl()}/repos/${this.config.repoFullName}/pulls?state=open&sort=created&direction=asc`);
     return prs.map((pr) => ({
       number: pr.number,
       url: pr.html_url,
@@ -224,7 +225,7 @@ export class GitHubClient {
 
   public async listPullRequestFiles(pullNumber: number): Promise<string[]> {
     const files = await this.getAllPages<{ filename: string }>(
-      `https://api.github.com/repos/${this.config.repoFullName}/pulls/${pullNumber}/files`
+      `${githubApiUrl()}/repos/${this.config.repoFullName}/pulls/${pullNumber}/files`
     );
     return files.map((file) => file.filename);
   }
@@ -240,7 +241,7 @@ export class GitHubClient {
     options?: { throwOnRateLimit?: boolean }
   ): Promise<boolean> {
     const { repoFullName } = this.config;
-    const url = `https://api.github.com/repos/${repoFullName}/pulls/${pullNumber}/merge`;
+    const url = `${githubApiUrl()}/repos/${repoFullName}/pulls/${pullNumber}/merge`;
 
     this.logger.infoLegacy(`Merging pull request #${pullNumber} on ${repoFullName}...`);
 
@@ -278,7 +279,7 @@ export class GitHubClient {
 
   public async isPullRequestMerged(pullNumber: number): Promise<boolean> {
     const { repoFullName } = this.config;
-    const url = `https://api.github.com/repos/${repoFullName}/pulls/${pullNumber}`;
+    const url = `${githubApiUrl()}/repos/${repoFullName}/pulls/${pullNumber}`;
 
     try {
       const response = await fetch(url, {

@@ -1,7 +1,7 @@
 import { Config } from "./config.js";
 import { Logger } from "./logger.js";
 import { SonarQubeClient } from "./sonarqube.js";
-import { GitHubClient } from "./github.js";
+import { GitHubClient, githubApiUrl } from "./github.js";
 import { GitWorktreeManager } from "./worktree.js";
 import { CheckpointManager, WorkflowCheckpointState } from "./checkpoint.js";
 import { NoModelAvailableError } from "./models.js";
@@ -60,7 +60,7 @@ export class FixerAgent implements IssueStages {
     this.network =
       network ??
       new NetworkGuard({
-        urls: ["https://api.github.com", config.sonarHostUrl],
+        urls: [githubApiUrl(), config.sonarHostUrl],
         log: (msg) => this.logger.warnLegacy(msg),
         deadline: Number.isNaN(endsAt) ? null : endsAt,
       });
