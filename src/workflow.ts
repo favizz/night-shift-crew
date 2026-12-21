@@ -1,14 +1,3 @@
-import {
-  defineWorkflow,
-  inputStep,
-  toolStep,
-  outputStep,
-  ToolRegistry,
-  OmegaRuntime,
-  ProviderRegistry,
-  tool,
-  AgentWorkflowRunner,
-} from "@future-agi/omega-core";
 import { Config } from "./config.js";
 import { Logger } from "./logger.js";
 import { SonarQubeClient } from "./sonarqube.js";
@@ -106,73 +95,5 @@ export class OmegaSonarWorkflow {
     }
 
     return state;
-  }
-
-  public createOmegaDurableWorkflow() {
-    const tools = new ToolRegistry();
-
-    const planTool = tool({
-      name: "plan_sonar_issues",
-      description: "Discovers and prioritizes open SonarQube code smells into the queue",
-      inputSchema: { type: "object", properties: { runId: { type: "string" } } },
-      execute: async () => {
-        let state = this.checkpointManager.load() || this.checkpointManager.createInitialState();
-        state = await this.planner.plan(state);
-        return { queueLength: state.queue.length, phase: state.phase };
-      },
-    });
-
-    const fixTool = tool({
-      name: "fix_sonar_issues",
-      description: "Processes queued issues in isolated worktrees using Tirion CLI",
-      inputSchema: { type: "object", properties: { maxIssues: { type: "number" } } },
-      execute: async ({ maxIssues }: { maxIssues?: number }) => {
-        let state = this.checkpointManager.load() || this.checkpointManager.createInitialState();
-        state = await this.fixer.fixAll(state, { maxIssuesToFix: maxIssues });
-        return {
-          completedCount: state.completedIssueKeys.length,
-          failedCount: state.failedIssueKeys.length,
-          phase: state.phase,
-        };
-      },
-    });
-
-    tools.register(planTool);
-    tools.register(fixTool);
-
-    const workflowDef = defineWorkflow({
-      id: "omega-sonarqube-fixer-flow",
-      name: "Omega SonarQube Nightly Fixer Workflow",
-      steps: [
-        inputStep(),
-        toolStep("plan_step", "plan_sonar_issues", {
-          arguments: { runId: "{{input.runId}}" },
-        }),
-        toolStep("fix_step", "fix_sonar_issues", {
-          arguments: { maxIssues: "{{input.maxIssues}}" },
-        }),
-        outputStep("final_step", {
-          inputFrom: "nodes.fix_step.content",
-        }),
-      ],
-    });
-
-    const runtime = new OmegaRuntime({
-      tools,
-      providers: new ProviderRegistry(),
-    });
-
-    const runner = new AgentWorkflowRunner({
-      runtime,
-      onEvent: (event) => {
-        if (event.kind === "workflow.checkpointed") {
-          this.logger.debugLegacy(
-            `Omega workflow checkpoint event: runId=${event.workflowRunId}`
-          );
-        }
-      },
-    });
-
-    return { runner, workflow: workflowDef.workflow };
   }
 }

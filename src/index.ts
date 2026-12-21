@@ -86,16 +86,6 @@ async function main() {
     logger,
   });
 
-  if (args.includes("--omega-runner")) {
-    logger.infoLegacy("Running via Omega AgentWorkflowRunner...");
-    const { runner, workflow: omegaWf } = workflow.createOmegaDurableWorkflow();
-    const result = await runner.run(omegaWf, {
-      input: { runId: `omega-run-${Date.now()}`, maxIssues: maxIssues ?? 10 },
-    });
-    logger.infoLegacy("Omega durable workflow completed: " + JSON.stringify(result));
-    return;
-  }
-
   // Direct workflow execution with checkpointing and resume support
   const finalState = await workflow.runOrResume({ maxIssues });
   logger.infoLegacy(
