@@ -62,5 +62,6 @@ Coverage comes from `COVERAGE_COMMAND` (`coverageCommand` in `config/targets.jso
   5. Opens a Pull Request.
   6. Polls the SonarQube Quality Gate status on the PR.
   7. Merges only a proven change (see Configuration), otherwise asks for approval, and cleans up the worktree.
+- **Shepherd Agent**: After the Fixer in every `--sweep`, works through the open `fix/sonar-*` pull requests of the target (not those from forks), oldest first and product code first. It merges the current base into the branch in a local worktree, runs the tests and the reviewer, and applies the same merge rule: a proven pull request is merged, anything else gets one comment with the reasons and the `needs-approval` label. It never closes a pull request. Each head commit is judged once (`state/<target>/shepherd.json`). `SHEPHERD_BATCH` (default 3) limits the judgements per sweep, `SHEPHERD=off` disables it, and with `MERGE_MODE=off` it comments but does not merge. A quota or network error ends it until the next sweep.
 - **Checkpointing**: Every state change is saved atomically to `checkpoint.json` on disk, allowing crash recovery and resumption.
 - **Logs**: Detailed, timestamped logs are written to the `runs/` directory, with secrets automatically redacted.

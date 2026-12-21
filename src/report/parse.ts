@@ -13,7 +13,16 @@ export interface IssueOutcome {
   endedAt?: string;
 }
 
+export interface ShepherdVerdict {
+  target: string;
+  pr: { number: number; url?: string };
+  decision: "merged" | "kept" | "conflict" | "not_product_code";
+  reason: string;
+  ts: string;
+}
+
 export interface NightSummary {
+  shepherd?: ShepherdVerdict[];
   startedAt?: string;
   endedAt?: string;
   windowEndsAt?: string;
@@ -43,10 +52,14 @@ export function parseNightLog(text: string): NightSummary {
     restarts: [],
     skippedRules: [],
     skippedIssues: [],
+    shepherd: [],
   };
 
   let currentTarget = "unknown";
   let currentIssue: { key: string; rule: string; severity: string } | null = null;
+  let currentRepo = "";
+  // The Shepherd's test runs and model calls are not part of the fixer's issues.
+  let inShepherd = false;
 
   const lines = text.split("\n");
   summary.lineCount = lines.length;
@@ -74,6 +87,8 @@ export function parseNightLog(text: string): NightSummary {
       summary.endedAt = ts;
     } else if (result.startsWith("sweep_start:")) {
       currentTarget = result.split("sweep_start: ")[1];
+      currentRepo = "";
+      inShepherd = false;
       const resumed = lines[lines.indexOf(line) - 1]?.includes("sweep_resume:") ?? false;
       summary.sweeps.push({ target: currentTarget, startedAt: ts, resumed });
     } else if (result.startsWith("sweep_resume:")) {
@@ -91,7 +106,22 @@ export function parseNightLog(text: string): NightSummary {
       }
     } else if (result.startsWith("idle:")) {
       summary.idleLines++;
+    } else if (result.startsWith("GitHub repository: ")) {
+      currentRepo = result.slice("GitHub repository: ".length).trim();
+      inShepherd = false;
+    } else if (result.startsWith("shepherd_start:")) {
+      inShepherd = true;
+    } else if (result.startsWith("shepherd_verdict:")) {
+      const match = result.match(/shepherd_verdict: PR #(\d+) (merged|kept|conflict|not_product_code) ?(.*)/);
+      if (match) {
+        const number = Number.parseInt(match[1], 10);
+        const url = currentRepo ? `https://github.com/${currentRepo}/pull/${number}` : undefined;
+        // A later verdict on the same pull request replaces the earlier one.
+        summary.shepherd = summary.shepherd!.filter((v) => v.target !== currentTarget || v.pr.number !== number);
+        summary.shepherd.push({ target: currentTarget, pr: { number, url }, decision: match[2] as ShepherdVerdict["decision"], reason: match[3], ts });
+      }
     } else if (result.startsWith("Fixer Agent: Handling issue")) {
+      inShepherd = false;
       const match = result.match(/Handling issue (.*) \[(.*)\] - (.*) at stage/);
       if (match) {
         const [_, key, severity, rule] = match;
@@ -111,7 +141,7 @@ export function parseNightLog(text: string): NightSummary {
     } else if (result.startsWith("model_use:")) {
       summary.modelEvents.push({ ts, kind: "use", text: result });
       const issue = summary.issues.find((i) => i.target === currentTarget && !i.endedAt);
-      if (issue) issue.model = result.slice("model_use: ".length).split(" for issue ")[0];
+      if (issue && !inShepherd) issue.model = result.slice("model_use: ".length).split(" for issue ")[0];
     } else if (result.startsWith("model_exhausted:")) {
       summary.modelEvents.push({ ts, kind: "exhausted", text: result });
     } else if (result.startsWith("model_none:")) {
@@ -165,7 +195,7 @@ export function parseNightLog(text: string): NightSummary {
     } else if (result === "verified_resolved" || result === "not_resolved") {
       const issue = summary.issues.filter((i) => i.outcome === "merged").pop();
       if (issue) issue.verified = result === "verified_resolved";
-    } else if (result.startsWith("Fix too large:") || result.startsWith("rejected_no_op:") || result.startsWith("Tests failed with exit code")) {
+    } else if (!inShepherd && (result.startsWith("Fix too large:") || result.startsWith("rejected_no_op:") || result.startsWith("Tests failed with exit code"))) {
       summary.rejections.push({ ts, target: currentTarget, key: currentIssue?.key, text: result.substring(0, 200) });
     } else if (result.startsWith("acceptance_rejected:")) {
       const rejectionText = result.substring("acceptance_rejected: ".length);

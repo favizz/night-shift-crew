@@ -1,10 +1,31 @@
 import { Config } from "./config.js";
 import { Logger } from "./logger.js";
+import { ServiceUnavailableError } from "./network.js";
 
 export interface PullRequestResult {
   number: number;
   url: string;
   merged?: boolean;
+}
+
+export interface OpenPullRequest {
+  number: number;
+  url: string;
+  title: string;
+  body: string;
+  headRef: string;
+  headSha: string;
+  /** "owner/name" the head branch lives in; differs from the target for a fork. */
+  headRepo: string;
+  baseRef: string;
+}
+
+function isRateLimited(response: Response, body: string): boolean {
+  if (response.status === 429) return true;
+  return (
+    response.status === 403 &&
+    (response.headers.get("x-ratelimit-remaining") === "0" || response.headers.has("retry-after") || /rate limit/i.test(body))
+  );
 }
 
 export class GitHubClient {
@@ -160,8 +181,64 @@ export class GitHubClient {
     }
   }
 
-  /** With `headSha`, GitHub refuses the merge when the pull request has moved past that commit. */
-  public async mergePullRequest(pullNumber: number, commitMsg?: string, headSha?: string): Promise<boolean> {
+  /** Every page of a list endpoint. Throws, rather than returning a partial list, when a page fails. */
+  private async getAllPages<T>(url: string): Promise<T[]> {
+    const all: T[] = [];
+    for (let page = 1; ; page++) {
+      const response = await fetch(`${url}${url.includes("?") ? "&" : "?"}per_page=100&page=${page}`, {
+        headers: this.getAuthHeaders(),
+      });
+      if (!response.ok) {
+        const body = await response.text();
+        const message = `GitHub API returned ${response.status}: ${body.slice(0, 200)}`;
+        if (response.status >= 500 || isRateLimited(response, body)) throw new ServiceUnavailableError(message);
+        throw new Error(message);
+      }
+      const items = (await response.json()) as T[];
+      all.push(...items);
+      if (items.length < 100) return all;
+    }
+  }
+
+  /** All open pull requests, oldest first. */
+  public async listOpenPullRequests(): Promise<OpenPullRequest[]> {
+    const prs = await this.getAllPages<{
+      number: number;
+      html_url: string;
+      title: string;
+      body: string | null;
+      head: { ref: string; sha: string; repo: { full_name: string } | null };
+      base: { ref: string };
+    }>(`https://api.github.com/repos/${this.config.repoFullName}/pulls?state=open&sort=created&direction=asc`);
+    return prs.map((pr) => ({
+      number: pr.number,
+      url: pr.html_url,
+      title: pr.title,
+      body: pr.body ?? "",
+      headRef: pr.head.ref,
+      headSha: pr.head.sha,
+      headRepo: pr.head.repo?.full_name ?? "",
+      baseRef: pr.base.ref,
+    }));
+  }
+
+  public async listPullRequestFiles(pullNumber: number): Promise<string[]> {
+    const files = await this.getAllPages<{ filename: string }>(
+      `https://api.github.com/repos/${this.config.repoFullName}/pulls/${pullNumber}/files`
+    );
+    return files.map((file) => file.filename);
+  }
+
+  /**
+   * With `headSha`, GitHub refuses the merge when the pull request has moved past that commit.
+   * With `throwOnRateLimit`, a rate limit is thrown instead of being reported as a refused merge.
+   */
+  public async mergePullRequest(
+    pullNumber: number,
+    commitMsg?: string,
+    headSha?: string,
+    options?: { throwOnRateLimit?: boolean }
+  ): Promise<boolean> {
     const { repoFullName } = this.config;
     const url = `https://api.github.com/repos/${repoFullName}/pulls/${pullNumber}/merge`;
 
@@ -181,6 +258,9 @@ export class GitHubClient {
       if (!response.ok) {
         const errorText = await response.text();
         this.logger.warnLegacy(`GitHub API PR merge returned ${response.status}: ${errorText}`);
+        if (options?.throwOnRateLimit && (response.status >= 500 || isRateLimited(response, errorText))) {
+          throw new ServiceUnavailableError(`GitHub API PR merge returned ${response.status}`);
+        }
         return false;
       }
 
@@ -189,6 +269,7 @@ export class GitHubClient {
       this.logger.infoLegacy(`Pull request #${pullNumber} merge status: ${merged}`);
       return merged;
     } catch (err: unknown) {
+      if (err instanceof ServiceUnavailableError) throw err;
       const msg = err instanceof Error ? err.message : String(err);
       this.logger.errorLegacy(`Error merging pull request #${pullNumber}: ${msg}`);
       return false;

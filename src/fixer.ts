@@ -1,4 +1,3 @@
-import fs from "fs";
 import { Config } from "./config.js";
 import { Logger } from "./logger.js";
 import { SonarQubeClient } from "./sonarqube.js";
@@ -9,8 +8,9 @@ import { NoModelAvailableError } from "./models.js";
 import { acceptFix } from "./acceptance.js";
 import { IssueStages, discardIssueWorkflow, runIssueWorkflow } from "./issue-workflow.js";
 import { NetworkGuard, NetworkInterruptedError, isNetworkError } from "./network.js";
-import { LineCoverage, MergeDecision, changedNewLines, decideMerge, uncoveredChangedLines } from "./proof.js";
-import { Review, reviewChange } from "./reviewer.js";
+import type { LineCoverage, MergeDecision } from "./proof.js";
+import { loadDenylist, proveMerge } from "./merge-proof.js";
+import type { Review } from "./reviewer.js";
 import { getFilePathFromComponent } from "./sonar-path.js";
 import type { SonarIssue } from "./sonarqube.js";
 
@@ -64,13 +64,7 @@ export class FixerAgent implements IssueStages {
         log: (msg) => this.logger.warnLegacy(msg),
         deadline: Number.isNaN(endsAt) ? null : endsAt,
       });
-    
-    try {
-      const { rules } = JSON.parse(fs.readFileSync("./config/denylist.json", "utf-8"));
-      if (Array.isArray(rules)) this.denylist = rules;
-    } catch {
-      // Left null.
-    }
+    this.denylist = loadDenylist();
   }
 
   private async ensureOnline(where: string): Promise<boolean> {
@@ -430,44 +424,22 @@ export class FixerAgent implements IssueStages {
       return { merge: false, reasons, path, headSha, coverage: null, review: null };
     }
 
-    const oneFile = change.files.length === 1;
-    const path = oneFile ? change.files[0] : getFilePathFromComponent(issue.component);
-
-    let coverage: LineCoverage | null = null;
-    if (oneFile) {
-      try {
-        const lcov = await this.worktreeManager.coverageForFile(worktreePath, path);
-        if (lcov !== null) coverage = uncoveredChangedLines(lcov, path, changedNewLines(change.unifiedDiff));
-      } catch (err: unknown) {
-        this.logger.warnLegacy(`coverage_failed: PR #${prNumber} ${err instanceof Error ? err.message : String(err)}`);
-      }
-    }
-
-    const review = await reviewChange({
+    const proof = await proveMerge({
+      worktreeManager: this.worktreeManager,
+      worktreePath,
       prNumber,
-      request: {
-        task: `Fix only the SonarQube issue ${issue.rule} at ${path}:${issue.line}: ${issue.message}. Do not change behaviour.`,
-        claimedSolution: "The workspace diff fixes this issue and changes nothing else.",
-        diff: change.unifiedDiff,
-      },
+      change,
+      rule: issue.rule,
+      fallbackPath: getFilePathFromComponent(issue.component),
+      task: (path) =>
+        `Fix only the SonarQube issue ${issue.rule} at ${path}:${issue.line}: ${issue.message}. Do not change behaviour.`,
+      gate: "OK",
+      denylist: this.denylist,
       ask: (prompt) => this.worktreeManager.runTirionReview(worktreePath, prompt, `PR #${prNumber}`),
       logger: this.logger,
     });
 
-    const { reasons } = decideMerge({
-      rule: issue.rule,
-      path,
-      denylist: this.denylist ?? [],
-      diffLines: change.linesChanged,
-      maxAutoLines: Number(process.env.MAX_AUTO_MERGE_LINES || "10"),
-      coverage,
-      gate: "OK",
-      review,
-    });
-    if (!oneFile) reasons.unshift(`the pull request changes ${change.files.length} files, not exactly one`);
-    if (!this.denylist) reasons.unshift("config/denylist.json could not be read");
-
-    return { merge: reasons.length === 0, reasons, path, headSha, coverage, review };
+    return { merge: proof.reasons.length === 0, headSha, ...proof };
   }
 
   private async commentProof(state: WorkflowCheckpointState, prNumber: number, proof: MergeProof): Promise<void> {

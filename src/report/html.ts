@@ -1,12 +1,12 @@
-import type { NightSummary, IssueOutcome } from "./parse.js";
-import type { RenderContext } from "./render.js";
+import type { NightSummary } from "./parse.js";
+import { tally, type RenderContext } from "./render.js";
 
 const esc = (s: unknown) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const wib = (ts?: string) => { const t = Date.parse(ts ?? ""); return Number.isNaN(t) ? "" : new Date(t + 7 * 3600_000).toISOString().slice(11, 16); };
 const rule = (r: string) => r.replace(/^typescript:/, "");
 const badge = (text: string, kind: "ok" | "bad" | "warn" | "muted") => `<span class="badge ${kind}">${esc(text)}</span>`;
 const gateBadge = (g?: string) => badge(g ?? "n/a", g === "OK" ? "ok" : g === "ERROR" ? "bad" : "muted");
-const prLink = (i: IssueOutcome) => i.pr ? `<a href="${esc(i.pr.url)}">#${i.pr.number}</a>` : "";
+const prLink = (i: { pr?: { number: number; url?: string } }) => !i.pr ? "" : i.pr.url ? `<a href="${esc(i.pr.url)}">#${i.pr.number}</a>` : `#${i.pr.number}`;
 const table = (head: string[], rows: string[][]) =>
   `<div class="scroll"><table><thead><tr>${head.map(h => `<th>${esc(h)}</th>`).join("")}</tr></thead><tbody>${rows.map(r => `<tr>${r.map(c => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
 const empty = (t: string) => `<p class="empty">${esc(t)}</p>`;
@@ -16,8 +16,7 @@ export function renderHtmlPage(s: NightSummary, ctx: RenderContext): string {
   const end = s.endedAt ?? s.lastTs ?? "";
   const date = start.slice(0, 10);
   const mins = Math.max(0, Math.round((Date.parse(end) - Date.parse(start)) / 60000)) || 0;
-  const merged = s.issues.filter(i => i.outcome === "merged");
-  const waiting = s.issues.filter(i => i.outcome === "needs_approval");
+  const { merged, waiting, backlog } = tally(s);
   const notFixed = s.issues.filter(i => i.outcome === "failed" || i.outcome === "skipped");
   const repos = new Set(s.sweeps.map(w => w.target)).size;
   const integrity = ctx.integrity.ok
@@ -71,7 +70,9 @@ code{font-size:13px}
 <h2>Waiting for you</h2>
 ${waiting.length ? table(["Repo", "PR", "Rule", "Severity", "Gate"], waiting.map(i => [esc(i.target), prLink(i), esc(rule(i.rule)), esc(i.severity), gateBadge(i.gate)])) : empty("Nothing is waiting for you.")}
 <h2>Merged</h2>
-${merged.length ? table(["Repo", "PR", "Rule", "Severity", "SonarQube confirms fixed"], merged.map(i => [esc(i.target), prLink(i), esc(rule(i.rule)), esc(i.severity), i.verified === true ? badge("yes", "ok") : i.verified === false ? badge("no", "bad") : badge("not checked", "muted")])) : empty("Nothing was merged tonight.")}
+${merged.length ? table(["Repo", "PR", "Rule", "Severity", "SonarQube confirms fixed"], merged.map(i => [esc(i.target), prLink(i), esc(rule(i.rule ?? "backlog")), esc(i.severity ?? "-"), i.verified === true ? badge("yes", "ok") : i.verified === false ? badge("no", "bad") : badge("not checked", "muted")])) : empty("Nothing was merged tonight.")}
+<h2>Reviewed backlog</h2>
+${backlog.length ? table(["Repo", "PR", "Decision", "Reason"], backlog.map(v => [esc(v.target), prLink(v), badge(v.decision.replace(/_/g, " "), v.decision === "merged" ? "ok" : v.decision === "conflict" ? "bad" : "warn"), esc(v.reason)])) : empty("No backlog pull request was judged.")}
 <h2>What went wrong</h2>
 ${wrong.length ? `<ul>${wrong.join("")}</ul>` : empty("Nothing went wrong.")}
 <h2>Skipped on purpose</h2>

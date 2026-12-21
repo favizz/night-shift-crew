@@ -1,4 +1,4 @@
-import type { NightSummary } from "./parse.js";
+import type { IssueOutcome, NightSummary, ShepherdVerdict } from "./parse.js";
 import { renderHtmlPage } from "./html.js";
 
 export interface RenderContext {
@@ -29,6 +29,31 @@ function escapeHtml(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 
+/** The night's merged and waiting pull requests, counting what the Shepherd merged. */
+export function tally(s: NightSummary) {
+  const backlog = s.shepherd ?? [];
+  const byShepherd = backlog.filter((v) => v.decision === "merged");
+  const sameAs = (i: IssueOutcome) => (v: ShepherdVerdict) => v.target === i.target && v.pr.number === i.pr?.number;
+  const fixerMerged = s.issues.filter((i) => i.outcome === "merged");
+  const waiting = s.issues.filter((i) => i.outcome === "needs_approval" && !byShepherd.some(sameAs(i)));
+  const merged = [
+    ...fixerMerged.map((i) => ({
+      target: i.target,
+      pr: i.pr as { number: number; url?: string } | undefined,
+      rule: i.rule as string | undefined,
+      severity: i.severity as string | undefined,
+      verified: i.verified,
+    })),
+    ...byShepherd
+      .filter((v) => !fixerMerged.some((i) => sameAs(i)(v)))
+      .map((v) => {
+        const issue = s.issues.find((i) => sameAs(i)(v));
+        return { target: v.target, pr: v.pr, rule: issue?.rule, severity: issue?.severity, verified: issue?.verified };
+      }),
+  ];
+  return { backlog, merged, waiting };
+}
+
 export function renderMarkdown(s: NightSummary, ctx: RenderContext): string {
   const date = formatDate(s.startedAt || s.sweeps[0]?.startedAt || "0000-00-00");
   const startTime = formatTime(s.startedAt || s.sweeps[0]?.startedAt || "");
@@ -39,8 +64,11 @@ export function renderMarkdown(s: NightSummary, ctx: RenderContext): string {
   const minutes = Math.floor((diff % 3600000) / 60000);
   const duration = `${hours}h ${minutes}m`;
 
-  const merged = s.issues.filter(i => i.outcome === "merged").length;
-  const waiting = s.issues.filter(i => i.outcome === "needs_approval").length;
+  const totals = tally(s);
+  const merged = totals.merged.length;
+  const waiting = totals.waiting.length;
+  const prLink = (pr?: { number: number; url?: string }) => pr?.url ? `[#${pr.number}](${pr.url})` : `#${pr?.number}`;
+  const cell = (text: string) => text.replace(/\|/g, "\\|");
   const notFixed = s.issues.filter(i => i.outcome === "failed" || i.outcome === "skipped").length;
   const targetCount = new Set(s.sweeps.map(sw => sw.target)).size;
 
@@ -55,13 +83,18 @@ export function renderMarkdown(s: NightSummary, ctx: RenderContext): string {
     "",
     "## Waiting for you",
     waiting > 0 
-      ? `| Repo | PR | Rule | Severity | Gate |\n|---|---|---|---|---|\n${s.issues.filter(i => i.outcome === "needs_approval").map(i => `| ${i.target} | [#${i.pr?.number}](${i.pr?.url}) | ${shortRule(i.rule)} | ${i.severity} | ${i.gate} |`).join("\n")}`
+      ? `| Repo | PR | Rule | Severity | Gate |\n|---|---|---|---|---|\n${totals.waiting.map(i => `| ${i.target} | [#${i.pr?.number}](${i.pr?.url}) | ${shortRule(i.rule)} | ${i.severity} | ${i.gate} |`).join("\n")}`
       : "Nothing is waiting for you.",
     "",
     "## Merged",
     merged > 0
-      ? `| Repo | PR | Rule | Severity | Confirmed fixed by SonarQube |\n|---|---|---|---|---|\n${s.issues.filter(i => i.outcome === "merged").map(i => `| ${i.target} | [#${i.pr?.number}](${i.pr?.url}) | ${shortRule(i.rule)} | ${i.severity} | ${i.verified ? "yes" : i.verified === false ? "no" : "not checked"} |`).join("\n")}`
+      ? `| Repo | PR | Rule | Severity | Confirmed fixed by SonarQube |\n|---|---|---|---|---|\n${totals.merged.map(i => `| ${i.target} | ${prLink(i.pr)} | ${i.rule ? shortRule(i.rule) : "backlog"} | ${i.severity ?? "-"} | ${i.verified ? "yes" : i.verified === false ? "no" : "not checked"} |`).join("\n")}`
       : "Nothing was merged tonight.",
+    "",
+    "## Reviewed backlog",
+    totals.backlog.length > 0
+      ? `| Repo | PR | Decision | Reason |\n|---|---|---|---|\n${totals.backlog.map(v => `| ${v.target} | ${prLink(v.pr)} | ${v.decision} | ${cell(v.reason)} |`).join("\n")}`
+      : "No backlog pull request was judged.",
     "",
     "## What went wrong",
     (s.issues.filter(i => i.outcome === "failed" || i.outcome === "skipped").length > 0 || s.modelEvents.length > 0 || s.restarts.length > 0)
