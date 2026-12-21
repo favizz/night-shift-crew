@@ -7,6 +7,7 @@ import { GitWorktreeManager } from "./worktree.js";
 import { CheckpointManager, WorkflowCheckpointState } from "./checkpoint.js";
 import { NoModelAvailableError } from "./models.js";
 import { acceptFix } from "./acceptance.js";
+import { IssueStages, discardIssueWorkflow, runIssueWorkflow } from "./issue-workflow.js";
 import { NetworkGuard, NetworkInterruptedError, isNetworkError } from "./network.js";
 
 export interface FixerOptions {
@@ -14,7 +15,7 @@ export interface FixerOptions {
   skipMergeOnQgFailure?: boolean;
 }
 
-export class FixerAgent {
+export class FixerAgent implements IssueStages {
   private config: Config;
   private logger: Logger;
   private sonarClient: SonarQubeClient;
@@ -24,6 +25,8 @@ export class FixerAgent {
   private allowlist: string[];
   private network: NetworkGuard;
   private networkRetries = new Map<string, number>();
+  /** True while the worktree was just created or reset and Tirion has not edited it. */
+  private worktreeClean = false;
 
   constructor(
     config: Config,
@@ -94,7 +97,10 @@ export class FixerAgent {
     state.currentWorktreePath = undefined;
     state.currentBranch = undefined;
     state.currentPr = null;
+    state.gateRetries = 0;
     this.checkpointManager.save(state);
+    // Now, not only when the workflow returns: verifying a merge can take minutes.
+    discardIssueWorkflow(this.config.stateDir, issueKey);
 
     this.logger.infoLegacy(`issue_done: ${issueKey} outcome=${outcome} reason=${reason}`);
   }
@@ -159,6 +165,9 @@ export class FixerAgent {
       if (state.queue.length === 0) return false;
       state.currentIssue = state.queue.shift()!;
       state.currentStage = "queued";
+      state.gateRetries = 0;
+      // A newly picked issue never resumes files left by an earlier attempt or a reset.
+      discardIssueWorkflow(this.config.stateDir, state.currentIssue.key);
       this.checkpointManager.save(state);
     } else {
       if (
@@ -184,23 +193,88 @@ export class FixerAgent {
       state.currentBranch ||
       `fix/sonar-${issue.key.toLowerCase().replace(/[^a-z0-9]/g, "-")}-${Date.now().toString().slice(-4)}`;
     state.currentBranch = branchName;
-
-    let worktreePath = state.currentWorktreePath;
+    this.worktreeClean = false;
 
     try {
-      // 2. Stage: create worktree
+      // Stages 2-7 run as the steps of one Omega workflow.
+      await runIssueWorkflow({
+        stages: this,
+        state,
+        issueKey: issue.key,
+        stateDir: this.config.stateDir,
+        logger: this.logger,
+      });
+      return !state.currentIssue && state.completedIssueKeys.includes(issue.key);
+    } catch (err: unknown) {
+      if (err instanceof NoModelAvailableError) throw err;
+      if (err instanceof NetworkInterruptedError) throw err;
+      const msg = err instanceof Error ? err.message : String(err);
+
+      const net = await this.network.waitUntilOnline(`issue ${issue.key}`);
+      const retries = this.networkRetries.get(issue.key) ?? 0;
+      if ((net.waited || isNetworkError(msg)) && retries < 3) {
+        this.networkRetries.set(issue.key, retries + 1);
+        if (state.currentStage === "tirion_ran") {
+          // Tirion has to run again, but the Omega checkpoint counts it as finished: start the workflow over.
+          discardIssueWorkflow(this.config.stateDir, issue.key);
+          state.currentStage = "worktree_created";
+        }
+        this.checkpointManager.save(state);
+        this.logger.warnLegacy(`network_retry: issue ${issue.key} from stage ${state.currentStage}`);
+        throw new NetworkInterruptedError(msg, net.online);
+      }
+      this.logger.errorLegacy(`Fixer Agent: Failed processing issue ${issue.key}: ${msg}`);
+
+      // Attempt worktree cleanup
+      if (state.currentWorktreePath) {
+        await this.worktreeManager.removeWorktree(state.currentWorktreePath, branchName);
+      }
+
+      state.failedIssueKeys.push(issue.key);
+      state.currentIssue = null;
+      state.currentStage = null;
+      state.currentWorktreePath = undefined;
+      state.currentBranch = undefined;
+      state.currentPr = null;
+      state.gateRetries = 0;
+      this.checkpointManager.save(state);
+
+      return false;
+    } finally {
+      // Finished, whatever the outcome: nothing is left to resume.
+      if (!state.currentIssue) discardIssueWorkflow(this.config.stateDir, issue.key);
+    }
+  }
+
+  // The stage methods, one per workflow step. Each does nothing unless the issue is at its stage,
+  // so the steps after an early end, and repeats of finished work, have no effect.
+
+  // 2. Stage: create worktree
+  public async prepareWorktree(state: WorkflowCheckpointState): Promise<void> {
+      const worktreePath = state.currentWorktreePath;
       if (state.currentStage === "queued" || !worktreePath) {
-        worktreePath = await this.worktreeManager.createWorktree(branchName);
-        state.currentWorktreePath = worktreePath;
+        state.currentWorktreePath = await this.worktreeManager.createWorktree(state.currentBranch!);
         state.currentStage = "worktree_created";
         this.checkpointManager.save(state);
+        this.worktreeClean = true;
       } else if (state.currentStage === "worktree_created") {
         this.logger.infoLegacy(`worktree_reset: discarding partial edits from an interrupted run`);
         await this.worktreeManager.resetWorktree(worktreePath);
+        this.worktreeClean = true;
       }
+  }
 
-      // 3. Stage: run Tirion CLI
+  // 3. Stage: run Tirion CLI
+  public async tirionFix(state: WorkflowCheckpointState): Promise<void> {
       if (state.currentStage === "worktree_created") {
+        const issue = state.currentIssue!;
+        const worktreePath = state.currentWorktreePath!;
+        // A resumed workflow skips prepare_worktree, so partial edits are discarded here.
+        if (!this.worktreeClean) {
+          this.logger.infoLegacy(`worktree_reset: discarding partial edits from an interrupted run`);
+          await this.worktreeManager.resetWorktree(worktreePath);
+        }
+        this.worktreeClean = false;
         await this.ensureOnline(`tirion ${issue.key}`);
         const tirionSuccess = await this.worktreeManager.runTirionFix(worktreePath, issue);
         if (!tirionSuccess) {
@@ -209,9 +283,13 @@ export class FixerAgent {
         state.currentStage = "tirion_ran";
         this.checkpointManager.save(state);
       }
+  }
 
-      // 4. Stage: Omega acceptance gate (size, real change, tests). One retry with Omega's feedback.
+  // 4. Stage: Omega acceptance gate (size, real change, tests). One retry with Omega's feedback.
+  public async acceptanceGate(state: WorkflowCheckpointState): Promise<void> {
       if (state.currentStage === "tirion_ran") {
+        const issue = state.currentIssue!;
+        const worktreePath = state.currentWorktreePath!;
         const retries = Number.parseInt(process.env.ACCEPTANCE_RETRIES || "1", 10);
         const deps = { maxDiffLines: this.config.maxDiffLines, runTests: () => this.worktreeManager.runTestsDetailed(worktreePath!) };
         let verdict = await acceptFix(await this.worktreeManager.getCandidate(worktreePath!), deps);
@@ -231,9 +309,14 @@ export class FixerAgent {
         state.currentStage = "tests_passed";
         this.checkpointManager.save(state);
       }
+  }
 
-      // 5. Stage: commit, push and open PR
+  // 5. Stage: commit, push and open PR
+  public async openPullRequest(state: WorkflowCheckpointState): Promise<void> {
       if (state.currentStage === "tests_passed") {
+        const issue = state.currentIssue!;
+        const worktreePath = state.currentWorktreePath!;
+        const branchName = state.currentBranch!;
         await this.ensureOnline(`push ${issue.key}`);
         const commitMsg = `fix(sonarqube): resolve ${issue.rule} in ${issue.component} (${issue.key})`;
         await this.worktreeManager.commitAndPush(worktreePath, branchName, commitMsg);
@@ -261,10 +344,14 @@ export class FixerAgent {
         state.currentStage = "pr_opened";
         this.checkpointManager.save(state);
       }
-      // Added missing fall through here
+  }
 
-      // 6. Stage: Check SonarQube Quality Gate on Pull Request
+  // 6. Stage: Check SonarQube Quality Gate on Pull Request
+  public async qualityGate(state: WorkflowCheckpointState): Promise<void> {
       if (state.currentStage === "pr_opened") {
+        const issue = state.currentIssue!;
+        const worktreePath = state.currentWorktreePath!;
+        const branchName = state.currentBranch!;
         let gateLoop = true;
         while (gateLoop) {
           gateLoop = false;
@@ -292,13 +379,13 @@ export class FixerAgent {
             }
             await this.githubClient.addLabel(prNumber!, "needs-human");
             await this.finishIssue(state, issue.key, "skipped", "gate_timeout");
-            return false;
+            return;
           } else if (qgStatus === "ERROR") {
             if (state.gateRetries >= 1) {
               await this.githubClient.closePullRequest(prNumber!);
               await this.githubClient.addLabel(prNumber!, "needs-human");
               await this.finishIssue(state, issue.key, "skipped", "gate_failed");
-              return false;
+              return;
             } else {
               state.gateRetries++;
               this.checkpointManager.save(state);
@@ -319,9 +406,12 @@ export class FixerAgent {
           }
         }
       }
+  }
 
-      // 7. Stage: Merge Pull Request
+  // 7. Stage: Merge Pull Request
+  public async mergeDecision(state: WorkflowCheckpointState): Promise<void> {
       if (state.currentStage === "quality_gate_passed") {
+        const issue = state.currentIssue!;
         await this.ensureOnline(`merge ${issue.key}`);
         const prNumber = state.currentPr?.number;
         const mergeMode = process.env.MERGE_MODE ?? "auto-safe";
@@ -337,7 +427,7 @@ export class FixerAgent {
               this.config.gatePollMs ?? 30000
             );
             this.logger.infoLegacy(resolved ? "verified_resolved" : "not_resolved");
-            return true;
+            return;
         }
 
         this.logger.infoLegacy(`Fixer Agent: Merging PR #${prNumber} (mode=${mergeMode})...`);
@@ -346,11 +436,11 @@ export class FixerAgent {
         if (mergeMode === "off") {
             await this.githubClient.addLabel(prNumber!, "needs-approval");
             await this.finishIssue(state, issue.key, "needs_approval", "merge_mode off");
-            return false;
+            return;
         } else if (mergeMode === "auto-safe" && !this.allowlist.includes(issue.rule)) {
             await this.githubClient.addLabel(prNumber!, "needs-approval");
             await this.finishIssue(state, issue.key, "needs_approval", `rule ${issue.rule} not in allowlist`);
-            return false;
+            return;
         } else {
             mergeResult = await this.githubClient.mergePullRequest(
                 prNumber!,
@@ -365,7 +455,7 @@ export class FixerAgent {
                 this.logger.warnLegacy(`merge_failed: Could not automatically merge PR #${prNumber}`);
                 await this.githubClient.addLabel(prNumber!, "needs-human");
                 await this.finishIssue(state, issue.key, "skipped", "merge_failed");
-                return false;
+                return;
             } else {
                 await this.finishIssue(state, issue.key, "merged", "successfully merged");
                 
@@ -376,42 +466,8 @@ export class FixerAgent {
                   this.config.gatePollMs ?? 30000
                 );
                 this.logger.infoLegacy(resolved ? "verified_resolved" : "not_resolved");
-                return true;
             }
         }
       }
-      
-      return false;
-    } catch (err: unknown) {
-      if (err instanceof NoModelAvailableError) throw err;
-      if (err instanceof NetworkInterruptedError) throw err;
-      const msg = err instanceof Error ? err.message : String(err);
-
-      const net = await this.network.waitUntilOnline(`issue ${issue.key}`);
-      const retries = this.networkRetries.get(issue.key) ?? 0;
-      if ((net.waited || isNetworkError(msg)) && retries < 3) {
-        this.networkRetries.set(issue.key, retries + 1);
-        if (state.currentStage === "tirion_ran") state.currentStage = "worktree_created";
-        this.checkpointManager.save(state);
-        this.logger.warnLegacy(`network_retry: issue ${issue.key} from stage ${state.currentStage}`);
-        throw new NetworkInterruptedError(msg, net.online);
-      }
-      this.logger.errorLegacy(`Fixer Agent: Failed processing issue ${issue.key}: ${msg}`);
-
-      // Attempt worktree cleanup
-      if (worktreePath) {
-        await this.worktreeManager.removeWorktree(worktreePath, branchName);
-      }
-
-      state.failedIssueKeys.push(issue.key);
-      state.currentIssue = null;
-      state.currentStage = null;
-      state.currentWorktreePath = undefined;
-      state.currentBranch = undefined;
-      state.currentPr = null;
-      this.checkpointManager.save(state);
-
-      return false;
-    }
   }
 }
