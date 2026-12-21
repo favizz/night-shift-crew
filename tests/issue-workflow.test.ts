@@ -6,6 +6,7 @@ import { IssueStages, runIssueWorkflow } from "../src/issue-workflow.js";
 import { FixerAgent } from "../src/fixer.js";
 import { NoModelAvailableError } from "../src/models.js";
 import { NetworkGuard } from "../src/network.js";
+import { provenChange } from "./proven-change.js";
 
 const issue = { key: "I1", rule: "rule1", component: "c", severity: "MINOR" };
 
@@ -89,8 +90,8 @@ describe("FixerAgent running the issue workflow", () => {
   let wt: any;
   const mergeMode = process.env.MERGE_MODE;
 
-  const fixer = () => {
-    const agent = new FixerAgent(
+  const fixer = () =>
+    new FixerAgent(
       { stateDir, sonarHostUrl: "http://sonar.test", gateTimeoutMs: 100, gatePollMs: 10, baseBranch: "main", maxDiffLines: 20 } as any,
       logger,
       sonar,
@@ -99,10 +100,6 @@ describe("FixerAgent running the issue workflow", () => {
       { save: vi.fn() } as any,
       new NetworkGuard({ urls: ["http://x"], log: () => {}, probe: async () => true })
     );
-    // @ts-ignore
-    agent["allowlist"] = ["rule1"];
-    return agent;
-  };
   const newState = (...keys: string[]): any => ({
     phase: "fixing",
     queue: keys.map((key) => ({ ...issue, key })),
@@ -125,6 +122,7 @@ describe("FixerAgent running the issue workflow", () => {
     github = {
       createPullRequest: vi.fn().mockResolvedValue({ number: 7, url: "http://pr" }),
       addLabel: vi.fn(),
+      commentOnPullRequest: vi.fn().mockResolvedValue(true),
       closePullRequest: vi.fn(),
       mergePullRequest: vi.fn().mockResolvedValue(true),
       isPullRequestMerged: vi.fn().mockResolvedValue(false),
@@ -139,6 +137,7 @@ describe("FixerAgent running the issue workflow", () => {
       commitAndPush: vi.fn(),
       getHeadCommitSha: vi.fn().mockResolvedValue("abc"),
       removeWorktree: vi.fn(),
+      ...provenChange(),
     };
   });
 

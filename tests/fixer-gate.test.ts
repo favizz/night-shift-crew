@@ -7,6 +7,7 @@ import { GitHubClient } from '../src/github.js';
 import { GitWorktreeManager } from '../src/worktree.js';
 import { CheckpointManager } from '../src/checkpoint.js';
 import { NetworkGuard } from '../src/network.js';
+import { provenChange } from './proven-change.js';
 
 describe('FixerAgent Gate', () => {
   let fixer: FixerAgent;
@@ -36,6 +37,7 @@ describe('FixerAgent Gate', () => {
         createPullRequest: vi.fn().mockResolvedValue({ number: 123, url: 'http://pr.test' }),
         closePullRequest: vi.fn(),
         addLabel: vi.fn(),
+        commentOnPullRequest: vi.fn().mockResolvedValue(true),
         mergePullRequest: vi.fn().mockResolvedValue(true),
         isPullRequestMerged: vi.fn().mockResolvedValue(false)
     };
@@ -48,7 +50,8 @@ describe('FixerAgent Gate', () => {
         getCandidate: vi.fn().mockResolvedValue({ linesChanged: 2, filesChanged: 1, unifiedDiff: "-  if (typeof data === null) {\n+  if (data === null) {\n" }),
         commitAndPush: vi.fn(),
         getHeadCommitSha: vi.fn().mockResolvedValue('abc'),
-        removeWorktree: vi.fn()
+        removeWorktree: vi.fn(),
+        ...provenChange()
     };
     mockCheckpointManager = { save: vi.fn() };
 
@@ -61,8 +64,8 @@ describe('FixerAgent Gate', () => {
       mockCheckpointManager,
       new NetworkGuard({ urls: ['http://x'], log: () => {}, probe: async () => true })
     );
-    // @ts-ignore
-    fixer['allowlist'] = ['rule1'];
+    delete process.env.MERGE_MODE;
+    delete process.env.MAX_AUTO_MERGE_LINES;
   });
 
   it('should merge if gate OK', async () => {
@@ -107,16 +110,100 @@ describe('FixerAgent Gate', () => {
     expect(mockWorktreeManager.runTirionFix).toHaveBeenCalled();
   });
 
-  it('should label needs-approval if rule not in allowlist', async () => {
-    mockSonarClient.pollQualityGate.mockResolvedValue('OK');
-    process.env.MERGE_MODE = 'auto-safe';
-    const state = { currentStage: 'quality_gate_passed', currentPr: { number: 123 }, currentIssue: { key: 'I1', rule: 'rule-unknown', component: 'c', severity: 'MINOR' }, completedIssueKeys: [], failedIssueKeys: [], queue: [], gateRetries: 0 } as any;
-    
-    await fixer.processNextIssue(state);
-    
-    expect(mockGithubClient.addLabel).toHaveBeenCalledWith(123, 'needs-approval');
-    expect(mockGithubClient.mergePullRequest).not.toHaveBeenCalled();
-    expect(state.waitingIssueKeys).toContain('I1');
+  describe('merge proof', () => {
+    const atMerge = (rule = 'rule1') => ({ currentStage: 'quality_gate_passed', currentPr: { number: 123 }, currentIssue: { key: 'I1', rule, component: 'p:src/a.ts', severity: 'MINOR' }, completedIssueKeys: [], failedIssueKeys: [], queue: [], gateRetries: 0, currentWorktreePath: '/tmp/wt', currentBranch: 'fix/1' } as any);
+
+    const expectNeedsApproval = async (state: any, reason: string) => {
+      await fixer.processNextIssue(state);
+
+      expect(mockGithubClient.mergePullRequest).not.toHaveBeenCalled();
+      expect(mockGithubClient.addLabel).toHaveBeenCalledWith(123, 'needs-approval');
+      expect(mockGithubClient.commentOnPullRequest).toHaveBeenCalledTimes(1);
+      expect(mockGithubClient.commentOnPullRequest.mock.calls[0][1]).toContain(reason);
+      expect(state.waitingIssueKeys).toContain('I1');
+    };
+
+    it('posts the evidence, then merges the proven commit, whatever the allowlist says', async () => {
+      await fixer.processNextIssue(atMerge('rule-on-no-list'));
+
+      const [number, body] = mockGithubClient.commentOnPullRequest.mock.calls[0];
+      expect(number).toBe(123);
+      expect(body).toContain('run by the tests:** 1 in `src/a.ts`');
+      expect(body).toContain('likely_correct');
+      expect(body).toContain('quality gate:** OK');
+      expect(mockGithubClient.mergePullRequest).toHaveBeenCalledWith(123, 'fix(sonarqube): resolve I1', 'abc');
+      expect(mockGithubClient.commentOnPullRequest.mock.invocationCallOrder[0]).toBeLessThan(mockGithubClient.mergePullRequest.mock.invocationCallOrder[0]);
+      expect((fixer as any).logger.infoLegacy).toHaveBeenCalledWith('merge_proof: PR #123 merge=true reasons=-');
+    });
+
+    it('refuses a rule on the denylist file', async () => {
+      await expectNeedsApproval(atMerge('typescript:S6544'), 'on the denylist');
+    });
+
+    it('refuses when the denylist cannot be read', async () => {
+      (fixer as any).denylist = null;
+      await expectNeedsApproval(atMerge(), 'denylist.json could not be read');
+    });
+
+    it('refuses when coverage is unknown', async () => {
+      mockWorktreeManager.coverageForFile.mockResolvedValue(null);
+      await expectNeedsApproval(atMerge(), 'coverage of the change is unknown');
+    });
+
+    it('refuses when collecting coverage throws', async () => {
+      mockWorktreeManager.coverageForFile.mockRejectedValue(new Error('ENOSPC'));
+      await expectNeedsApproval(atMerge(), 'coverage of the change is unknown');
+    });
+
+    it('refuses when the reviewer finds a flaw, and logs the reasons', async () => {
+      mockWorktreeManager.runTirionReview.mockResolvedValue('VERDICT: WRONG\nFLAW: errors are now swallowed');
+      await expectNeedsApproval(atMerge(), 'errors are now swallowed');
+      expect((fixer as any).logger.infoLegacy).toHaveBeenCalledWith('merge_proof: PR #123 merge=false reasons=the reviewer found a problem: errors are now swallowed');
+    });
+
+    it('refuses when the reviewer cannot run', async () => {
+      mockWorktreeManager.runTirionReview.mockRejectedValue(new Error('spawn failed'));
+      await expectNeedsApproval(atMerge(), 'the reviewer could not run');
+    });
+
+    it('says the reviewer could not run when its session fails', async () => {
+      mockWorktreeManager.runTirionReview.mockResolvedValue(null);
+      await expectNeedsApproval(atMerge(), 'the reviewer could not run');
+      expect((fixer as any).logger.infoLegacy).toHaveBeenCalledWith('merge_proof: PR #123 merge=false reasons=the reviewer could not run');
+    });
+
+    it('refuses a pull request that changes more than one file', async () => {
+      mockWorktreeManager.getPrChange.mockResolvedValue({ files: ['src/a.ts', 'src/b.ts'], linesChanged: 4, unifiedDiff: '' });
+      await expectNeedsApproval(atMerge(), 'changes 2 files');
+    });
+
+    it('refuses when the diff cannot be read', async () => {
+      mockWorktreeManager.getPrChange.mockResolvedValue(null);
+      await expectNeedsApproval(atMerge(), 'diff could not be read');
+    });
+
+    it('takes the line limit from MAX_AUTO_MERGE_LINES', async () => {
+      process.env.MAX_AUTO_MERGE_LINES = '1';
+      await expectNeedsApproval(atMerge(), 'the auto-merge limit is 1');
+    });
+
+    it('does not merge or review with MERGE_MODE=off', async () => {
+      process.env.MERGE_MODE = 'off';
+      await fixer.processNextIssue(atMerge());
+
+      expect(mockGithubClient.mergePullRequest).not.toHaveBeenCalled();
+      expect(mockWorktreeManager.runTirionReview).not.toHaveBeenCalled();
+      expect(mockGithubClient.addLabel).toHaveBeenCalledWith(123, 'needs-approval');
+    });
+
+    it('does not post the same proof twice when the stage is resumed', async () => {
+      const state = atMerge();
+      state.proofComment = '123:true';
+      await fixer.processNextIssue(state);
+
+      expect(mockGithubClient.commentOnPullRequest).not.toHaveBeenCalled();
+      expect(mockGithubClient.mergePullRequest).toHaveBeenCalled();
+    });
   });
 
   it('should mark merge_failed if merge returns false', async () => {
@@ -170,8 +257,6 @@ describe('FixerAgent Gate', () => {
         gateRetries: 0 
     } as any;
     
-    // @ts-ignore
-    fixer['allowlist'] = ['rule1'];
     process.env.MERGE_MODE = 'auto-safe';
     await fixer.processNextIssue(state);
     

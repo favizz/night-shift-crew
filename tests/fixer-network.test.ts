@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { FixerAgent } from "../src/fixer.js";
 import { NetworkGuard, NetworkInterruptedError } from "../src/network.js";
+import { provenChange } from "./proven-change.js";
 
 const issue = { key: "I1", rule: "rule1", component: "c", severity: "MINOR" };
 
@@ -35,8 +36,6 @@ describe("FixerAgent network handling", () => {
       checkpoint,
       guard
     );
-    // @ts-ignore
-    fixer["allowlist"] = ["rule1"];
   }
 
   function newState(): any {
@@ -54,6 +53,7 @@ describe("FixerAgent network handling", () => {
     github = {
       createPullRequest: vi.fn().mockResolvedValue({ number: 7, url: "http://pr" }),
       addLabel: vi.fn(),
+      commentOnPullRequest: vi.fn().mockResolvedValue(true),
       closePullRequest: vi.fn(),
       mergePullRequest: vi.fn().mockResolvedValue(true),
       isPullRequestMerged: vi.fn().mockResolvedValue(false),
@@ -68,6 +68,7 @@ describe("FixerAgent network handling", () => {
       commitAndPush: vi.fn().mockResolvedValue(true),
       getHeadCommitSha: vi.fn().mockResolvedValue("abc"),
       removeWorktree: vi.fn(),
+      ...provenChange(),
     };
     checkpoint = { save: vi.fn() };
     build();

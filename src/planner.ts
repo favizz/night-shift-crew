@@ -2,6 +2,7 @@ import fs from "fs";
 import { Config } from "./config.js";
 import { Logger } from "./logger.js";
 import { getFilePathFromComponent } from "./sonar-path.js";
+import { isProductCode } from "./proof.js";
 import { CheckpointManager, WorkflowCheckpointState } from "./checkpoint.js";
 import { SonarQubeClient, SonarIssue } from "./sonarqube.js";
 
@@ -77,13 +78,13 @@ export class PlannerAgent {
       (issue) => !completedSet.has(issue.key) && !failedSet.has(issue.key) && !waitingSet.has(issue.key)
     );
 
-    // Prioritize: non-test files first (by severity), then test files (by severity)
+    // Prioritize: product code first (by severity), then everything else (by severity)
     filteredIssues.sort((a, b) => {
-      const isATest = getFilePathFromComponent(a.component).startsWith("tests/");
-      const isBTest = getFilePathFromComponent(b.component).startsWith("tests/");
+      const isAProduct = isProductCode(getFilePathFromComponent(a.component));
+      const isBProduct = isProductCode(getFilePathFromComponent(b.component));
 
-      if (isATest !== isBTest) {
-        return isATest ? 1 : -1;
+      if (isAProduct !== isBProduct) {
+        return isAProduct ? -1 : 1;
       }
 
       const weightA = SEVERITY_WEIGHTS[a.severity.toUpperCase()] ?? 0;
