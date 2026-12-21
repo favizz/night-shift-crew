@@ -66,6 +66,25 @@ export class GitHubClient {
     this.logger.infoLegacy(`Closed PR #${pullNumber}`);
   }
 
+  public async reopenPullRequest(pullNumber: number): Promise<void> {
+    const { repoFullName } = this.config;
+    const url = `https://api.github.com/repos/${repoFullName}/pulls/${pullNumber}`;
+    await fetch(url, {
+      method: "PATCH",
+      headers: this.getAuthHeaders(),
+      body: JSON.stringify({ state: "closed" }),
+    });
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    await fetch(url, {
+      method: "PATCH",
+      headers: this.getAuthHeaders(),
+      body: JSON.stringify({ state: "open" }),
+    });
+    this.logger.infoLegacy(
+      `analysis_nudged: PR #${pullNumber} closed and reopened to restart the SonarQube analysis`
+    );
+  }
+
   public async addLabel(pullNumber: number, label: string): Promise<void> {
     const { repoFullName } = this.config;
     const url = `https://api.github.com/repos/${repoFullName}/issues/${pullNumber}/labels`;

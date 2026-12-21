@@ -161,9 +161,12 @@ export class SonarQubeClient {
     pullRequestKey: string,
     timeoutMs: number = 10 * 60 * 1000,
     pollIntervalMs: number = 5000,
-    expectedSha?: string
+    expectedSha?: string,
+    nudge?: () => Promise<void>,
+    nudgeAfterMs: number = 180000
   ): Promise<"OK" | "ERROR" | "TIMEOUT"> {
     let unknownCount = 0;
+    let nudged = false;
     const startTime = Date.now();
     while (Date.now() - startTime < timeoutMs) {
       if (expectedSha) {
@@ -175,6 +178,16 @@ export class SonarQubeClient {
               pr?.commit?.sha ?? "unknown"
             })...`
           );
+          if (nudge && !nudged && Date.now() - startTime >= nudgeAfterMs) {
+            nudged = true;
+            try {
+              await nudge();
+            } catch (err) {
+              this.logger.errorLegacy(
+                `analysis_nudge_failed: PR #${pullRequestKey}: ${err instanceof Error ? err.message : String(err)}`
+              );
+            }
+          }
           await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
           continue;
         }

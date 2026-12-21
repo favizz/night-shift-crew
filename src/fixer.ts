@@ -276,7 +276,8 @@ export class FixerAgent {
             String(prNumber),
             this.config.gateTimeoutMs ?? 1200000,
             this.config.gatePollMs ?? 30000,
-            commitSha
+            commitSha,
+            () => this.githubClient.reopenPullRequest(prNumber as number)
           );
 
           this.logger.infoLegacy(`gate_${qgStatus.toLowerCase()}: PR #${prNumber} durationMs=${Date.now() - t0}`);
