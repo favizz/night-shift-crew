@@ -51,6 +51,17 @@ Coverage comes from `COVERAGE_COMMAND` (`coverageCommand` in `config/targets.jso
    npm run verify-log -- 2026-12-17-run-3.log
    ```
 
+## Pull-the-plug test
+
+```bash
+npm install
+npm run plug-test
+```
+
+No accounts, API keys or network are needed. The real crew (`src/index.ts`) fixes three smells in a temporary repository, against a fake SonarQube, GitHub and coding agent. It is SIGKILLed while the agent is editing, killed again right after a pull request is created, and started a third time. The test prints a PASS/FAIL table and exits 1 on any failure, keeping its temporary directory for inspection.
+
+`GITHUB_API_URL` (default `https://api.github.com`) and `SONAR_HOST_URL` point the crew at other servers.
+
 ## Architecture
 
 - **Planner Agent**: Reads open SonarQube code smells, prioritizes them by severity, and queues them.
