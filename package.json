@@ -11,6 +11,7 @@
     "typecheck": "tsc --noEmit",
     "test": "tsc --noEmit && vitest run",
     "plug-test": "tsx scripts/plug-test.ts",
+    "verify": "tsx src/verify-log.ts",
     "verify-log": "tsx src/verify-log.ts",
     "report": "tsx src/report/index.ts",
     "report:all": "tsx src/report/all.ts"
