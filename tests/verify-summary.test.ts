@@ -47,6 +47,7 @@ const night: L[] = [
   ["2026-12-17T00:36:00.000+07:00", "auto_revert: PR #1 reverted by PR #9"],
   // killed here, found again 2h later: only a restart marker, then a long quiet stretch
   ["2026-12-17T02:00:00.000+07:00", "stale_lock: previous night (pid 5) did not exit cleanly; resuming"],
+  ["2026-12-17T02:00:00.500+07:00", "stale_lock: previous run (pid 6) did not exit cleanly; resuming"],
   ["2026-12-17T02:00:01.000+07:00", "night_resume: window ends 2026-12-17T06:00:00.000Z"],
   ["2026-12-17T02:00:02.000+07:00", "sweep_resume: key1"],
   ["2026-12-17T02:00:03.000+07:00", "omega_workflow_resume: k3 completed=[] next=[plan]"],
@@ -65,7 +66,9 @@ describe("summarizeLog", () => {
     expect(s.lastTs).toBe("2026-12-17T08:30:00.000+07:00");
     // 02:00:03 to 08:30:00 is the longest: the "Starting Omega" line of a sweep is not a restart.
     expect(formatDuration(s.longestStretch!.ms)).toBe("6h 29m");
-    expect(s.kills).toBe(2);
+    // One real kill logs three lines (stale_lock night, stale_lock run, sweep_resume): 1 kill, 1 resumed sweep.
+    expect(s.kills).toBe(1);
+    expect(s.sweepResumes).toBe(1);
     expect(s.resumes).toBe(1);
     expect(s.omegaWorkflowStart).toBe(1);
     expect(s.omegaWorkflowResume).toBe(1);
@@ -84,7 +87,9 @@ describe("summarizeLog", () => {
     expect(table).toContain("6h 29m");
     expect(table).toContain("shepherd_verdict");
     expect(table).toContain("3 (kept=2, merged=1)");
-    expect(table).toMatch(/Overall: PASS/);
+    expect(table).toMatch(/kills of the night process \(stale_lock: previous night\)\s+\| 1\s+\| info/);
+    expect(table).toMatch(/sweeps resumed after a kill \(sweep_resume\)\s+\| 1\s+\| info/);
+    expect(table).toMatch(/Overall: PASS$/);
     expect(table).not.toMatch(/undefined|NaN/);
     fs.rmSync(dir, { recursive: true, force: true });
   });
@@ -95,7 +100,8 @@ describe("summarizeLog", () => {
     writeLog(file, night.slice(0, 17));
     const table = formatVerifyTable("x", summarizeLog(file));
     expect(table).toMatch(/longest stretch[^\n]*FAIL/);
-    expect(table).toMatch(/Overall: FAIL/);
+    // The chain is fine here: only the stretch row fails, and the last line must say so.
+    expect(table).toMatch(/Overall: FAIL \(failed: longest stretch without a start\/restart\)$/);
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
@@ -119,6 +125,7 @@ describe("summarizeLog", () => {
     expect(s.chainOk).toBe(false);
     expect(s.brokenAt).toBe(3);
     expect(formatVerifyTable("a.log", s)).toMatch(/broken at line 3/);
+    expect(formatVerifyTable("a.log", s)).toMatch(/Overall: FAIL \(failed: hash chain intact[,)]/);
 
     fs.writeFileSync(file, 'not json\n{"result":5,"ts":"garbage","hash":"x"}\nnull\n');
     const odd = summarizeLog(file);
@@ -151,7 +158,7 @@ describe("verify CLI", () => {
     fs.utimesSync(bad, new Date(), new Date(Date.now() + 5000));
     out.length = 0;
     expect(runVerifyCli([], dir, (s) => out.push(s), (s) => err.push(s))).toBe(1);
-    expect(out.join("\n")).toContain("BROKEN");
+    expect(out.join("\n")).toContain("Overall: FAIL (failed: hash chain intact");
     expect(err.join("\n")).toContain("Log verification failed!");
 
     expect(runVerifyCli(["../evil.log"], dir, () => {}, (s) => err.push(s))).toBe(1);
