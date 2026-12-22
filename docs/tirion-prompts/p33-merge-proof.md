@@ -1,0 +1,17 @@
+Change the merge rule from "this rule is on a list" to "this change is proven". Do not run git; do not commit. Read src/fixer.ts, src/issue-workflow.ts, src/worktree.ts, src/acceptance.ts, config/targets.json, config/allowlist.json, and node_modules/@future-agi/omega-core/dist/adversarial-verify.d.ts.
+
+A. New src/proof.ts (pure, well tested):
+ - isProductCode(path): false for anything under benchmarks/, test/, tests/, __tests__/, examples/, docs/, scripts/, perf-measures/, and for *.test.*, *.spec.*, *.d.ts; true otherwise.
+ - changedNewLines(unifiedDiff): the new-file line numbers that were added or modified.
+ - uncoveredChangedLines(lcovText, filePath, lines): changed lines that have a `DA:<line>,0` record, plus whether ANY changed line has a DA record with hits > 0. Lines without a DA record are not executable and are ignored.
+ - decideMerge({rule, path, denylist, diffLines, maxAutoLines, coverage, gate, review}) returns {merge: boolean, reasons: string[]}. Merge only if: the rule is not on the denylist, the path is product code, diffLines <= maxAutoLines, coverage is known AND at least one changed executable line is hit AND none is unhit, gate is "OK", and review.verdict is "likely_correct". Every failed condition adds a short plain-English reason.
+
+B. Coverage evidence: config/targets.json gets an optional "coverageCommand" per target. For hono: "npx vitest run --retry=1 --coverage.enabled=true --coverage.reporter=lcovonly --coverage.thresholds.lines=0 src". night.ts passes it as COVERAGE_COMMAND. GitWorktreeManager gets coverageForFile(worktreePath, file): runs the command plus `--coverage.reportsDirectory=<fresh temp dir> --coverage.include=<file>`, returns the lcov text or null if there is no command or no report.
+
+C. Second agent, the reviewer (src/reviewer.ts). It uses Omega's adversarial verification protocol with a second, separate Tirion session as the model: build the prompt with buildAdversarialVerifyPrompt({task, claimedSolution, turnEvidence:{workspaceDiff}}) from @future-agi/omega-core, add one instruction: "Look for any change in runtime behaviour, timing, error handling or public types. A lint fix must not change behaviour.", run `tirion --mode ask --prompt -` (no edit permission) in the worktree with the same provider/model selection and model fallback the fixer uses, and parse the reply with parseAdversarialVerifyResult. Any failure or unclear reply means verdict "uncertain" (never merge on it). Log `review_verdict: PR #<n> <verdict> <one line refutation or ->`.
+
+D. Wire it in: config/denylist.json = {"rules":["typescript:S6544"]} with a comment field explaining it was merged and reverted once. merge_decision runs after the gate passes: collect coverage, run the reviewer, call decideMerge (maxAutoLines from env MAX_AUTO_MERGE_LINES, default 10). If merge is false: label needs-approval, post one PR comment listing the reasons, finish as needs_approval with the first reason. If true: post one PR comment with the evidence (covered lines, reviewer verdict, gate) then merge. Log `merge_proof: PR #<n> merge=<true|false> reasons=<...>`. MERGE_MODE=off still disables merging; config/allowlist.json is no longer required to merge but rules on it may skip nothing: the same proof applies to all.
+
+E. Planner: order product-code issues first (by severity), then everything else.
+
+Tests in tests/proof.test.ts for every branch of decideMerge, isProductCode, changedNewLines and uncoveredChangedLines, and update fixer tests. `env -u MODEL_CHAIN npx vitest run` and `npx tsc --noEmit` must pass.

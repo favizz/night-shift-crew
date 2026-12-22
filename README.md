@@ -181,7 +181,7 @@ The official night for this code: <!-- FILL: 22 Dec night link and numbers -->
 
 ## Built with Tirion
 
-Every line of code in `src/` and `tests/` was written by Tirion from prompts that are kept in `docs/tirion-prompts/` <!-- FILL: the directory is added separately -->. The author wrote the prompts and reviewed the diffs.
+Every line of code in `src/` and `tests/` was written by Tirion from prompts that are kept in [`docs/tirion-prompts/`](docs/tirion-prompts/INDEX.md), with the Tirion session id of each run (the prompts of the earlier part of the build were not kept). The author wrote the prompts and reviewed the diffs.
 
 ## AI tools besides Tirion
 

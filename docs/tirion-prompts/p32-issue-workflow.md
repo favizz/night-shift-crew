@@ -1,0 +1,15 @@
+Make every SonarQube issue fix run as a real Omega workflow that survives being killed. This is the core of the project, so be careful and keep behaviour the same otherwise. Do not run git; do not commit.
+
+Read first: src/fixer.ts, src/checkpoint.ts, src/workflow.ts, src/index.ts, .reference/cookbook39.mjs (Omega's crash-safe workflow example; it imports @omega/core, we use @future-agi/omega-core 1.4.2), and the types in node_modules/@future-agi/omega-core/dist (workflow.d.ts for AgentWorkflowRunner.run/resume, tool-journal*.d.ts and workflow-tool-node-journal.d.ts for the durable tool journal).
+
+Requirements:
+1. New file src/issue-workflow.ts. It defines, with defineWorkflow, one workflow per issue with these tool steps in order: prepare_worktree, tirion_fix, acceptance_gate, open_pull_request, quality_gate, merge_decision. Each step is an Omega `tool` that calls one stage method on FixerAgent. Move the stage bodies of processNextIssue into those methods; do not duplicate logic.
+2. Run it with AgentWorkflowRunner. Save every `workflow.checkpointed` event's checkpoint atomically (temp file + rename) to <stateDir>/omega/<issueKey>.checkpoint.json, and give the runner a durable file tool journal under <stateDir>/omega/ so a finished tool step is replayed, never executed again. All our stage methods are safe to repeat after an interruption (worktree reset, commit/push, find-or-create PR, merge checks if already merged), so declare the tools so that Omega may re-run a step that was in flight when the process died.
+3. On start, if a saved Omega checkpoint exists for the current issue, call runner.resume with it, otherwise runner.run. Log exactly `omega_workflow_start: issue <key>` or `omega_workflow_resume: issue <key> completed=[<node ids>] next=[<node ids>]`. Log `omega_step: <node id> issue <key>` when a step executes. Delete the issue's checkpoint and journal when the issue is finished (any outcome).
+4. A step that ends the issue early (rejected, gate failed, needs approval) must make the later steps do nothing. NoModelAvailableError and NetworkInterruptedError must still reach fixAll exactly as today, even if Omega turns a thrown tool error into a failed run output; keep the checkpoint in that case so the next attempt resumes at the failed step.
+5. Also fix a bug: state.gateRetries is never reset, so after one gate retry every later PR is closed immediately. Reset it to 0 whenever an issue finishes or fails.
+6. Remove the unused createOmegaDurableWorkflow from src/workflow.ts and the --omega-runner branch in src/index.ts.
+7. Keep every existing log line text. All existing tests must pass (update only tests that depend on removed code).
+8. New tests/issue-workflow.test.ts: use fake stage methods; make the fourth step throw to simulate a crash; create a fresh instance over the same state directory and run again; assert the first three steps did not execute a second time, the run finished, and the log contains omega_workflow_resume.
+
+Run `env -u MODEL_CHAIN npx vitest run` and `npx tsc --noEmit`; both must pass.
