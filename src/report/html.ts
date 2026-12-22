@@ -1,12 +1,14 @@
 import type { NightSummary } from "./parse.js";
-import { tally, type RenderContext } from "./render.js";
+import { durationText, gateText, tally, unique, type RenderContext } from "./render.js";
+import { lastNight, nothingCaught, refusedBy } from "./story.js";
 
 const esc = (s: unknown) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const wib = (ts?: string) => { const t = Date.parse(ts ?? ""); return Number.isNaN(t) ? "" : new Date(t + 7 * 3600_000).toISOString().slice(11, 16); };
 const rule = (r: string) => r.replace(/^typescript:/, "");
 const badge = (text: string, kind: "ok" | "bad" | "warn" | "muted") => `<span class="badge ${kind}">${esc(text)}</span>`;
-const gateBadge = (g?: string) => badge(g ?? "n/a", g === "OK" ? "ok" : g === "ERROR" ? "bad" : "muted");
-const prLink = (i: { pr?: { number: number; url?: string } }) => !i.pr ? "" : i.pr.url ? `<a href="${esc(i.pr.url)}">#${i.pr.number}</a>` : `#${i.pr.number}`;
+const gateBadge = (g?: string) => badge(gateText(g), g === "OK" ? "ok" : g === "ERROR" ? "bad" : "muted");
+const prLink = (i: { pr?: { number: number; url?: string } }) =>
+  !i.pr || !Number.isSafeInteger(i.pr.number) ? "-" : i.pr.url ? `<a href="${esc(i.pr.url)}">#${i.pr.number}</a>` : `#${i.pr.number}`;
 const table = (head: string[], rows: string[][]) =>
   `<div class="scroll"><table><thead><tr>${head.map(h => `<th>${esc(h)}</th>`).join("")}</tr></thead><tbody>${rows.map(r => `<tr>${r.map(c => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
 const empty = (t: string) => `<p class="empty">${esc(t)}</p>`;
@@ -15,8 +17,7 @@ export function renderHtmlPage(s: NightSummary, ctx: RenderContext): string {
   const start = s.startedAt ?? s.firstTs ?? "";
   const end = s.endedAt ?? s.lastTs ?? "";
   const date = start.slice(0, 10);
-  const mins = Math.max(0, Math.round((Date.parse(end) - Date.parse(start)) / 60000)) || 0;
-  const { merged, waiting, backlog, reverts, reverted, revertOf } = tally(s);
+  const { merged, waiting, backlog, caught, reverts, reverted, revertOf } = tally(s);
   const notFixed = s.issues.filter(i => i.outcome === "failed" || i.outcome === "skipped");
   const repos = new Set(s.sweeps.map(w => w.target)).size;
   const integrity = ctx.integrity.ok
@@ -29,10 +30,10 @@ export function renderHtmlPage(s: NightSummary, ctx: RenderContext): string {
     ...s.modelEvents.filter(m => m.kind !== "use").map(m => `<li>Model quota: ${esc(m.text)}</li>`),
     ...s.restarts.map(r => `<li>Restart: ${esc(r.text)}</li>`),
   ];
-  const skipped = [
+  const skipped = unique([
     ...s.skippedRules.map(r => `<li><b>${esc(r.target)}</b> ${esc(rule(r.rule))} ×${r.count}: ${esc(r.reason)}</li>`),
     ...s.skippedIssues.map(i => `<li>Issue <code>${esc(i.key)}</code>: ${esc(i.reason)}</li>`),
-  ];
+  ]);
   const timeline = [
     `<li><time>${wib(start)}</time>Night started, window until ${wib(s.windowEndsAt)}</li>`,
     ...s.sweeps.map(w => {
@@ -64,11 +65,15 @@ ol.tl{list-style:none;padding:0;border-left:2px solid var(--line);margin-left:6p
 code{font-size:13px}
 </style></head><body><main>
 <h1>Morning report · ${esc(date)}</h1>
-<div class="meta"><span>${wib(start)}–${wib(end)} WIB · ${Math.floor(mins / 60)}h ${mins % 60}m · ${s.sweeps.length} sweeps over ${repos} repos</span>${integrity}<span>log <code>${esc(ctx.logFile)}</code></span></div>
-<div class="tiles">${tile(merged.length, "merged", "ok")}${tile(reverted, "reverted", reverts.length ? "bad" : "")}${tile(waiting.length, "waiting for you", "warn")}${tile(notFixed.length, "not fixed", notFixed.length ? "bad" : "")}${tile(s.rejections.length, "changes rejected", "")}</div>
-<p class="promise">Nothing merged without a passing SonarQube quality gate. Main branch gate now: ${Object.entries(ctx.gates).map(([n, g]) => `${esc(n)} ${gateBadge(g)}`).join(" · ") || "n/a"}</p>
+<div class="meta"><span>${wib(start) || "-"}–${wib(end) || "-"} WIB · ${durationText(s)} · ${s.sweeps.length} sweeps over ${repos} repos</span>${integrity}<span>log <code>${esc(ctx.logFile)}</code></span></div>
+<h2>Last night</h2>
+<p class="promise">${esc(lastNight(s))}</p>
+<div class="tiles">${tile(merged.length, "merged", "ok")}${tile(caught.length, "caught before merge", "")}${tile(reverted, "reverted", reverts.length ? "bad" : "")}${tile(waiting.length, "waiting for you", "warn")}${tile(notFixed.length, "not fixed", notFixed.length ? "bad" : "")}${tile(s.rejections.length, "changes rejected", "")}</div>
+<p class="promise">Nothing merged without a passing SonarQube quality gate. Main branch gate now: ${Object.entries(ctx.gates).filter(([, g]) => gateText(g) !== "-").map(([n, g]) => `${esc(n)} ${gateBadge(g)}`).join(" · ") || "not checked"}</p>
 <h2>Waiting for you</h2>
 ${waiting.length ? table(["Repo", "PR", "Rule", "Severity", "Gate"], waiting.map(i => [esc(i.target), prLink(i), esc(rule(i.rule)), esc(i.severity), gateBadge(i.gate)])) : empty("Nothing is waiting for you.")}
+<h2>Caught before merge</h2>
+${caught.length ? table(["Repo", "PR", "Refused by", "Why"], caught.map(c => [esc(c.target), prLink(c), esc(refusedBy(c)), esc(c.reason)])) : empty(nothingCaught(s))}
 <h2>Merged</h2>
 ${merged.length ? table(["Repo", "PR", "Rule", "Severity", "SonarQube confirms fixed"], merged.map(i => [esc(i.target), prLink(i), esc(rule(i.rule ?? "backlog")), esc(i.severity ?? "-"), revertOf(i.target, i.pr)?.revertPr ? badge("reverted", "bad") : i.verified === true ? badge("yes", "ok") : i.verified === false ? badge("no", "bad") : badge("not checked", "muted")])) : empty("Nothing was merged tonight.")}
 <h2>Reverted</h2>

@@ -1,8 +1,6 @@
 import fs from "fs";
 import path from "path";
-import { parseNightLog } from "./parse.js";
-import { renderMarkdown, renderHtml } from "./render.js";
-import { verifyLogDetailed } from "../verify-log.js";
+import { fetchGates, writeReport } from "./generate.js";
 
 // Ensure Node env
 if (process.env.NODE_ENV !== "test") {
@@ -16,6 +14,7 @@ async function main() {
   const args = process.argv.slice(2);
   const logFileArg = args.find((a) => !a.startsWith("--"));
   const post = args.includes("--post");
+  const audio = args.includes("--audio");
 
   let logFile = "";
   const runsDir = path.resolve("runs");
@@ -43,51 +42,13 @@ async function main() {
     process.exit(1);
   }
 
-  // 1. Integrity check
-  const integrity = verifyLogDetailed(logFile);
-  if (!integrity.ok) console.error(`Hash chain broken at line ${integrity.brokenAt}`);
-
-  // 2. Gates
+  // 1. Gates, 2. parse and write the files
   const config = JSON.parse(fs.readFileSync("config/targets.json", "utf-8"));
-  const sonarHost = process.env.SONAR_HOST_URL || "https://sonarcloud.io";
-  const sonarToken = process.env.SONAR_TOKEN;
-  const gates: Record<string, string> = {};
+  const gates = await fetchGates(config);
+  const { summary, markdown: md, messages } = await writeReport(logFile, gates, { audio });
+  for (const message of messages) console.log(message);
 
-  for (const t of config) {
-    if (!sonarToken) {
-        gates[t.name] = "UNKNOWN";
-        continue;
-    }
-    try {
-        const resp = await fetch(`${sonarHost}/api/qualitygates/project_status?projectKey=${encodeURIComponent(t.sonarProjectKey)}&branch=${encodeURIComponent(t.baseBranch || "main")}`, {
-            headers: { Authorization: `Bearer ${sonarToken}` }
-        });
-        if (!resp.ok) { gates[t.name] = "UNKNOWN"; continue; }
-        const data = (await resp.json()) as { projectStatus?: { status: string } };
-        gates[t.name] = data.projectStatus?.status || "UNKNOWN";
-    } catch {
-        gates[t.name] = "UNKNOWN";
-    }
-  }
-
-  // 3. Render
-  const summary = parseNightLog(fs.readFileSync(logFile, "utf-8"));
-  const context = {
-      logFile: path.basename(logFile),
-      integrity,
-      gates
-  };
-  const md = renderMarkdown(summary, context);
-  const html = renderHtml(summary, context);
-
-  const baseName = path.basename(logFile, ".log");
-  fs.writeFileSync(path.join(runsDir, `${baseName}.morning-report.md`), md);
-  fs.writeFileSync(path.join(runsDir, `${baseName}.morning-report.html`), html);
-
-  console.log(`Markdown: ${path.join(runsDir, `${baseName}.morning-report.md`)}`);
-  console.log(`HTML: ${path.join(runsDir, `${baseName}.morning-report.html`)}`);
-
-  // 4. Post
+  // 3. Post
   if (post) {
       if (!process.env.GITHUB_TOKEN) {
           console.log("GITHUB_TOKEN not set, not posting");

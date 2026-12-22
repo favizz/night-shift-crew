@@ -5,7 +5,7 @@ export interface IssueOutcome {
   severity: string;
   outcome: "merged" | "needs_approval" | "skipped" | "failed";
   reason: string;
-  pr?: { number: number; url: string };
+  pr?: { number: number; url?: string };
   gate?: "OK" | "ERROR" | "TIMEOUT";
   model?: string;
   verified?: boolean; // true after "verified_resolved", false after "not_resolved"
@@ -21,6 +21,16 @@ export interface ShepherdVerdict {
   ts: string;
 }
 
+/** A pull request the proof rule or the reviewer refused to merge automatically. */
+export interface CaughtPr {
+  target: string;
+  pr: { number: number; url?: string };
+  /** "proof": the fixer's merge_proof merge=false. "shepherd": a Shepherd verdict of kept. */
+  source: "proof" | "shepherd";
+  reason: string;
+  ts: string;
+}
+
 /** A merge that broke the base branch. Without `revertPr` it was not reverted. */
 export interface Revert {
   target: string;
@@ -31,6 +41,10 @@ export interface Revert {
 
 export interface NightSummary {
   reverts?: Revert[];
+  /** Pull requests refused before merge and not merged afterwards, oldest first. */
+  caught?: CaughtPr[];
+  /** How many merge_proof and shepherd_verdict lines the log has; 0 means it predates them. */
+  proofRecords?: number;
   shepherd?: ShepherdVerdict[];
   startedAt?: string;
   endedAt?: string;
@@ -63,10 +77,17 @@ export function parseNightLog(text: string): NightSummary {
     skippedIssues: [],
     shepherd: [],
     reverts: [],
+    caught: [],
+    proofRecords: 0,
   };
 
   let currentTarget = "unknown";
   let currentIssue: { key: string; rule: string; severity: string } | null = null;
+  // The issue the fixer is working on; pull requests and gates in the log belong to it.
+  let working: IssueOutcome | null = null;
+  const openIssue = () => (working && !working.endedAt ? working : undefined);
+  const findOpen = (key: string) =>
+    openIssue()?.key === key ? working! : summary.issues.find((i) => i.key === key && i.target === currentTarget && !i.endedAt);
   let currentRepo = "";
   // The Shepherd's test runs and model calls are not part of the fixer's issues.
   let inShepherd = false;
@@ -85,10 +106,19 @@ export function parseNightLog(text: string): NightSummary {
     return revert;
   };
 
+  const setCaught = (entry: CaughtPr) => {
+    clearCaught(entry.pr.number);
+    summary.caught!.push(entry);
+  };
+  const clearCaught = (number: number) => {
+    summary.caught = summary.caught!.filter((c) => c.target !== currentTarget || c.pr.number !== number);
+  };
+
   const lines = text.split("\n");
   summary.lineCount = lines.length;
 
-  for (const line of lines) {
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index];
     if (!line.trim()) continue;
     let entry: any;
     try {
@@ -97,7 +127,9 @@ export function parseNightLog(text: string): NightSummary {
       continue;
     }
 
-    const { ts, result } = entry;
+    const { ts } = entry ?? {};
+    const result = entry?.result;
+    if (typeof result !== "string") continue;
     if (!summary.firstTs) summary.firstTs = ts;
     summary.lastTs = ts;
 
@@ -112,9 +144,10 @@ export function parseNightLog(text: string): NightSummary {
     } else if (result.startsWith("sweep_start:")) {
       currentTarget = result.split("sweep_start: ")[1];
       currentRepo = "";
+      working = null;
       inShepherd = false;
       inGuard = false;
-      const resumed = lines[lines.indexOf(line) - 1]?.includes("sweep_resume:") ?? false;
+      const resumed = lines[index - 1]?.includes("sweep_resume:") ?? false;
       summary.sweeps.push({ target: currentTarget, startedAt: ts, resumed });
     } else if (result.startsWith("sweep_resume:")) {
       summary.restarts.push({ ts, text: result });
@@ -149,20 +182,42 @@ export function parseNightLog(text: string): NightSummary {
     } else if (result.startsWith("shepherd_verdict:")) {
       const match = result.match(/shepherd_verdict: PR #(\d+) (merged|kept|conflict|not_product_code) ?(.*)/);
       if (match) {
+        summary.proofRecords!++;
         const number = Number.parseInt(match[1], 10);
         const url = currentRepo ? `https://github.com/${currentRepo}/pull/${number}` : undefined;
         // A later verdict on the same pull request replaces the earlier one.
         summary.shepherd = summary.shepherd!.filter((v) => v.target !== currentTarget || v.pr.number !== number);
         summary.shepherd.push({ target: currentTarget, pr: { number, url }, decision: match[2] as ShepherdVerdict["decision"], reason: match[3], ts });
+        if (match[2] === "kept") {
+          setCaught({ target: currentTarget, pr: { number, url }, source: "shepherd", reason: match[3] || "no reason given", ts });
+        } else if (match[2] === "merged") {
+          clearCaught(number);
+        }
       }
+    } else if (result.startsWith("merge_proof:")) {
+      const match = result.match(/merge_proof: PR #(\d+) merge=(true|false)(?: reasons=(.*))?/);
+      if (match) {
+        summary.proofRecords!++;
+        const number = Number.parseInt(match[1], 10);
+        const reason = (match[3] ?? "").trim();
+        if (match[2] === "true") clearCaught(number);
+        else setCaught({ target: currentTarget, pr: pullRequest(number), source: "proof", reason: reason && reason !== "-" ? reason : "no reason given", ts });
+        const issue = openIssue();
+        if (issue && !issue.pr) issue.pr = pullRequest(number);
+      }
+    } else if (result.startsWith("Fixer Agent: Merging PR #")) {
+      const number = Number.parseInt(result.match(/Merging PR #(\d+)/)?.[1] ?? "", 10);
+      const issue = openIssue();
+      if (issue && !issue.pr && Number.isSafeInteger(number)) issue.pr = pullRequest(number);
     } else if (result.startsWith("Fixer Agent: Handling issue")) {
       inShepherd = false;
       const match = result.match(/Handling issue (.*) \[(.*)\] - (.*) at stage/);
       if (match) {
         const [_, key, severity, rule] = match;
         currentIssue = { key, rule, severity };
-        if (!summary.issues.find((i) => i.key === key && !i.endedAt)) {
-          summary.issues.push({
+        let issue = summary.issues.find((i) => i.key === key && i.target === currentTarget && !i.endedAt);
+        if (!issue) {
+          issue = {
             target: currentTarget,
             key,
             rule,
@@ -170,12 +225,14 @@ export function parseNightLog(text: string): NightSummary {
             outcome: "failed",
             reason: "unfinished",
             startedAt: ts,
-          });
+          };
+          summary.issues.push(issue);
         }
+        working = issue;
       }
     } else if (result.startsWith("model_use:")) {
       summary.modelEvents.push({ ts, kind: "use", text: result });
-      const issue = summary.issues.find((i) => i.target === currentTarget && !i.endedAt);
+      const issue = openIssue();
       if (issue && !inShepherd) issue.model = result.slice("model_use: ".length).split(" for issue ")[0];
     } else if (result.startsWith("model_exhausted:")) {
       summary.modelEvents.push({ ts, kind: "exhausted", text: result });
@@ -184,22 +241,28 @@ export function parseNightLog(text: string): NightSummary {
     } else if (!inGuard && result.startsWith("Pull request created successfully:")) {
       const match = result.match(/#(\d+) \((.*)\)/);
       if (match) {
-        const issue = summary.issues.find((i) => !i.endedAt);
+        const issue = openIssue();
         if (issue) issue.pr = { number: Number.parseInt(match[1], 10), url: match[2] };
       }
     } else if (result.startsWith("gate_")) {
-      const match = result.match(/(gate_.*): PR #(\d+)/);
+      const match = result.match(/^gate_([a-z]+): PR #(\d+)/);
       if (match) {
-        const gate = match[1].split("_")[1].toUpperCase() as "OK" | "ERROR" | "TIMEOUT";
+        const name = match[1].toUpperCase();
+        const gate = (name === "FAILED" ? "ERROR" : name) as "OK" | "ERROR" | "TIMEOUT";
         const prNum = Number.parseInt(match[2], 10);
-        const issue = summary.issues.find((i) => i.pr?.number === prNum) || summary.issues.find((i) => !i.endedAt);
-        if (issue) issue.gate = gate;
+        // Pull request numbers repeat across repositories: only this sweep's repository counts.
+        const issue =
+          [...summary.issues].reverse().find((i) => i.target === currentTarget && i.pr?.number === prNum) ?? openIssue();
+        if (issue) {
+          issue.gate = gate;
+          if (!issue.pr) issue.pr = pullRequest(prNum);
+        }
       }
     } else if (result.startsWith("issue_done:")) {
       const match = result.match(/issue_done: (.*) outcome=(.*) reason=(.*)/);
       if (match) {
         const [_, key, outcome, reason] = match;
-        const issue = summary.issues.find((i) => i.key === key);
+        const issue = findOpen(key);
         if (issue) {
           issue.outcome = outcome as any;
           issue.reason = reason;
@@ -220,7 +283,7 @@ export function parseNightLog(text: string): NightSummary {
     } else if (result.startsWith("Fixer Agent: Failed processing issue")) {
       const match = result.match(/Failed processing issue (.*): (.*)/);
       if (match) {
-        const issue = summary.issues.find((i) => i.key === match[1]);
+        const issue = findOpen(match[1]);
         if (issue) {
           issue.outcome = "failed";
           issue.reason = match[2];
@@ -256,7 +319,9 @@ export function parseNightLog(text: string): NightSummary {
       }
     } else if (result.startsWith("skipped_issue:")) {
       const match = result.match(/skipped_issue: (.*) reason=(.*)/);
-      if (match) summary.skippedIssues.push({ key: match[1], reason: match[2] });
+      if (match && !summary.skippedIssues.some((s) => s.key === match[1] && s.reason === match[2])) {
+        summary.skippedIssues.push({ key: match[1], reason: match[2] });
+      }
     }
   }
 

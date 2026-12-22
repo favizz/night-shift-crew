@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Morning report 2026-12-17</title>
+<style>
+:root{--bg:#f7f7f5;--card:#fff;--fg:#1d1d1b;--muted:#6b6b66;--line:#e3e3de;--ok:#1a7f37;--okbg:#e6f4ea;--bad:#c62828;--badbg:#fdecea;--warn:#9a6700;--warnbg:#fff4d6;--accent:#3b5bdb}
+@media (prefers-color-scheme:dark){:root{--bg:#141413;--card:#1e1e1c;--fg:#ececea;--muted:#9a9a94;--line:#33332f;--ok:#57c27a;--okbg:#17301f;--bad:#ff7b72;--badbg:#3a1a19;--warn:#e3b341;--warnbg:#332a10;--accent:#8ea2ff}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:860px;margin:0 auto;padding:24px 16px 48px}h1{font-size:26px;margin:0 0 4px}h2{font-size:17px;margin:32px 0 10px}
+.meta{color:var(--muted);font-size:14px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin:20px 0}
+.tile{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px}.tile b{display:block;font-size:28px}.tile span{color:var(--muted);font-size:13px}
+.tile.ok b{color:var(--ok)}.tile.warn b{color:var(--warn)}.tile.bad b{color:var(--bad)}
+.promise{background:var(--card);border-left:4px solid var(--accent);padding:10px 14px;border-radius:6px}
+.badge{display:inline-block;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:600}
+.ok.badge{background:var(--okbg);color:var(--ok)}.bad.badge{background:var(--badbg);color:var(--bad)}.warn.badge{background:var(--warnbg);color:var(--warn)}.muted.badge{background:var(--line);color:var(--muted)}
+.scroll{overflow-x:auto}table{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);border-radius:8px}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);font-size:14px}th{color:var(--muted);font-weight:600}
+ul{padding-left:20px}li{margin:4px 0}.empty{color:var(--muted)}a{color:var(--accent)}small{color:var(--muted)}
+ol.tl{list-style:none;padding:0;border-left:2px solid var(--line);margin-left:6px}ol.tl li{padding:4px 0 4px 14px}ol.tl time{display:inline-block;min-width:52px;color:var(--muted);font-variant-numeric:tabular-nums}
+code{font-size:13px}
+</style></head><body><main>
+<h1>Morning report · 2026-12-17</h1>
+<div class="meta"><span>04:19–04:24 WIB · 0h 5m · 0 sweeps over 0 repos</span><span class="badge ok">hash chain verified · 47 lines</span><span>log <code>2026-12-17-run-1.log</code></span></div>
+<h2>Last night</h2>
+<p class="promise">The crew did not run a sweep, so there is nothing to report.</p>
+<div class="tiles"><div class="tile ok"><b>0</b><span>merged</span></div><div class="tile "><b>0</b><span>caught before merge</span></div><div class="tile "><b>0</b><span>reverted</span></div><div class="tile warn"><b>0</b><span>waiting for you</span></div><div class="tile bad"><b>1</b><span>not fixed</span></div><div class="tile "><b>0</b><span>changes rejected</span></div></div>
+<p class="promise">Nothing merged without a passing SonarQube quality gate. Main branch gate now: js-sdk <span class="badge ok">OK</span> · hono <span class="badge ok">OK</span></p>
+<h2>Waiting for you</h2>
+<p class="empty">Nothing is waiting for you.</p>
+<h2>Caught before merge</h2>
+<p class="empty">This log has no merge-proof records, so refusals are not counted.</p>
+<h2>Merged</h2>
+<p class="empty">Nothing was merged tonight.</p>
+<h2>Reverted</h2>
+<p class="empty">Nothing was reverted.</p>
+<h2>Reviewed backlog</h2>
+<p class="empty">No backlog pull request was judged.</p>
+<h2>What went wrong</h2>
+<ul><li><b>unknown</b> S2699 <small>BLOCKER</small>: unfinished</li></ul>
+<h2>Skipped on purpose</h2>
+<p class="empty">Nothing was skipped.</p>
+<h2>Timeline</h2>
+<ol class="tl"><li><time>04:19</time>Night started, window until </li><li><time>04:24</time>Night ended · 0 idle checks between sweeps</li></ol>
+</main></body></html>

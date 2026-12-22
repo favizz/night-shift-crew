@@ -21,12 +21,20 @@ code{font-size:13px}
 </style></head><body><main>
 <h1>Morning report · 2026-12-17</h1>
 <div class="meta"><span>15:45–16:00 WIB · 0h 15m · 4 sweeps over 2 repos</span><span class="badge bad">hash chain BROKEN at line 43</span><span>log <code>2026-12-17-run-12.log</code></span></div>
-<div class="tiles"><div class="tile ok"><b>0</b><span>merged</span></div><div class="tile warn"><b>1</b><span>waiting for you</span></div><div class="tile bad"><b>2</b><span>not fixed</span></div><div class="tile "><b>2</b><span>changes rejected</span></div></div>
-<p class="promise">Nothing merged without a passing SonarQube quality gate. Main branch gate now: js-sdk <span class="badge ok">OK</span> · hono <span class="badge muted">NONE</span></p>
+<h2>Last night</h2>
+<p class="promise">The crew ran 4 sweeps over 2 repos, opened 1 pull request and merged 0. This log has no merge-proof records, so refusals are not counted. What broke: 2 issues could not be fixed, mostly because Tests failed after applying fix. 1 item needs you. Not one for the history books.</p>
+<div class="tiles"><div class="tile ok"><b>0</b><span>merged</span></div><div class="tile "><b>0</b><span>caught before merge</span></div><div class="tile "><b>0</b><span>reverted</span></div><div class="tile warn"><b>1</b><span>waiting for you</span></div><div class="tile bad"><b>2</b><span>not fixed</span></div><div class="tile "><b>2</b><span>changes rejected</span></div></div>
+<p class="promise">Nothing merged without a passing SonarQube quality gate. Main branch gate now: js-sdk <span class="badge ok">OK</span> · hono <span class="badge ok">OK</span></p>
 <h2>Waiting for you</h2>
 <div class="scroll"><table><thead><tr><th>Repo</th><th>PR</th><th>Rule</th><th>Severity</th><th>Gate</th></tr></thead><tbody><tr><td>js-sdk</td><td><a href="https://github.com/favizz/js-sdk/pull/7">#7</a></td><td>S6638</td><td>MAJOR</td><td><span class="badge ok">OK</span></td></tr></tbody></table></div>
+<h2>Caught before merge</h2>
+<p class="empty">This log has no merge-proof records, so refusals are not counted.</p>
 <h2>Merged</h2>
 <p class="empty">Nothing was merged tonight.</p>
+<h2>Reverted</h2>
+<p class="empty">Nothing was reverted.</p>
+<h2>Reviewed backlog</h2>
+<p class="empty">No backlog pull request was judged.</p>
 <h2>What went wrong</h2>
 <ul><li><b>hono</b> S2187 <small>BLOCKER</small>: Tests failed after applying fix for issue AaKCt_3o2Z092VJmDqGS</li><li><b>hono</b> S5850 <small>MAJOR</small>: Tirion CLI failed to fix issue AaKCt_0D2Z092VJmDqFu</li><li><b>hono</b> change rejected: Tests failed with exit code 1: (node:80966) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
 (Use `node --trace-warnings ...` to show where the warning </li><li><b>hono</b> change rejected: Fix too large: 754 lines changed in 3 files. Reverting.</li></ul>
