@@ -52,10 +52,20 @@ After every merge by the Fixer or the Shepherd, the crew tests a detached worktr
    Use `--max-issues N` to limit the number of issues processed in one run.
    Use `--reset` to clear the current checkpoint and start fresh.
 
-   To verify log integrity:
+   To verify log integrity and print a PASS/FAIL summary table (default: the newest log in `runs/`; exit 1 if the hash chain is broken):
    ```bash
-   npm run verify-log -- 2026-12-17-run-3.log
+   npm run verify -- 2026-12-17-run-3.log
    ```
+   The table shows the line count, hash chain, first and last timestamp, the longest stretch without a process start/restart marker (`night_start`, `night_resume`, `stale_lock`, `sweep_resume`; PASS at 6 hours or more), kills and resumes, workflow, merge, verdict, gate and issue counts, and any `post_merge_broken` or `auto_revert`. `npm run verify-log` is the same command.
+
+## Supervising a night
+
+```bash
+scripts/supervise.sh 6                     # a night of 6 hours
+DRILL_AFTER_MIN=90 scripts/supervise.sh 6  # and kill it once, 90 minutes in, while tirion runs
+```
+
+The supervisor starts `npm run night -- --hours H --new-night` (under `caffeinate` when available). It restarts the night once, without `--new-night`, if it dies before its end time, and never after it. With `DRILL_AFTER_MIN` it waits (every 2 s, up to 20 minutes) for a `tirion` process in the night's process tree, SIGKILLs the whole tree, appends `drill: SIGKILL at <iso time> while tirion was running; restarting` to `runs/drills.log`, waits 5 seconds and starts the night again without `--new-night`. The night then takes over the stale lock (`stale_lock`), keeps the same run log and window end (`night_resume: window ends <iso>`) and resumes the interrupted sweep (`sweep_resume`). `tests/supervise.test.ts` checks this with a fake night and a fake tirion.
 
 ## Pull-the-plug test
 

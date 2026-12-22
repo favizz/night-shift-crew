@@ -56,6 +56,8 @@ export class NightScheduler {
       runSweep: (target: Target) => Promise<number>;
       log: (msg: string) => void;
       waitForNetwork?: (deadline: Date) => Promise<boolean>;
+      /** The run log a new night writes to; the one the process already logs to. */
+      runLogFile?: string;
     }
   ) {}
 
@@ -67,6 +69,9 @@ export class NightScheduler {
       return;
     }
     process.on("exit", () => releaseLock(lockFile));
+    if (lock.stale !== undefined) {
+      this.options.log(`stale_lock: previous night (pid ${lock.stale}) did not exit cleanly; resuming`);
+    }
 
     const nightJsonPath = path.join(this.options.stateDir, "night.json");
     if (newNight && fs.existsSync(nightJsonPath)) {
@@ -190,7 +195,7 @@ export class NightScheduler {
 
   private createNewNight(filePath: string): NightConfig & { runLogFile: string } {
     const endsAt = new Date(this.options.now().getTime() + this.options.hours * 60 * 60 * 1000).toISOString();
-    const runLogFile = nextRunLogPath(path.join(process.cwd(), "runs"));
+    const runLogFile = this.options.runLogFile ?? nextRunLogPath(path.join(process.cwd(), "runs"));
     const night = { startedAt: this.options.now().toISOString(), endsAt, runLogFile };
     this.saveAtomic(filePath, night);
     this.options.log(`night_start: window ends ${endsAt}`);
@@ -284,6 +289,7 @@ if (process.env.NODE_ENV !== "test") {
     hours: Number(args.includes("--hours") ? args[args.indexOf("--hours") + 1] : 6),
     sweepIntervalMs: Number(process.env.SWEEP_INTERVAL_MS || 1800000),
     maxIssuesPerSweep: Number(process.env.MAX_ISSUES_PER_SWEEP || 3),
+    runLogFile,
     now: () => new Date(),
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     runSweep,

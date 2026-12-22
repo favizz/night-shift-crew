@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, afterEach } from "vitest";
 import { NightScheduler } from "../src/night.js";
 import fs from "fs";
 import path from "path";
@@ -23,7 +23,16 @@ function make(stateDir: string, clock: { now: Date }, logs: string[], calls: str
   });
 }
 
+const savedEnv = { RUN_LOG_FILE: process.env.RUN_LOG_FILE, NIGHT_ENDS_AT: process.env.NIGHT_ENDS_AT };
+
 describe("NightScheduler", () => {
+  afterEach(() => {
+    for (const [k, v] of Object.entries(savedEnv)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  });
+
   it("one run() covers the whole window: two rounds, idle in between, unique keys", async () => {
     const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "night-a-"));
     const clock = { now: new Date("2025-01-01T00:00:00Z") };
@@ -50,6 +59,48 @@ describe("NightScheduler", () => {
     expect(calls[0]).toBe("t1");
     expect(logs.some((l) => l === "sweep_resume: k1")).toBe(true);
     expect(logs.some((l) => l.startsWith("night_resume:"))).toBe(true);
+  });
+
+  it("resumes the same night after a kill: stale lock logged, same window and run log, no new night", async () => {
+    const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "night-d-"));
+    const clock = { now: new Date("2025-01-01T00:10:00Z") };
+    const night = { startedAt: "2025-01-01T00:00:00.000Z", endsAt: "2025-01-01T01:00:00.000Z", runLogFile: "/tmp/runs/2025-01-01-run-7.log" };
+    fs.writeFileSync(path.join(stateDir, "night.json"), JSON.stringify(night));
+    // The killed night left its lock behind; this pid cannot be alive.
+    fs.writeFileSync(path.join(stateDir, "night.lock"), "2147483646");
+    const logs: string[] = [];
+    const calls: string[] = [];
+    await make(stateDir, clock, logs, calls).run(false);
+    expect(logs[0]).toMatch(/^stale_lock: previous night \(pid 2147483646\)/);
+    expect(logs[1]).toBe("night_resume: window ends 2025-01-01T01:00:00.000Z");
+    expect(logs.some((l) => l.startsWith("night_start:"))).toBe(false);
+    expect(JSON.parse(fs.readFileSync(path.join(stateDir, "night.json"), "utf-8"))).toEqual(night);
+    expect(process.env.RUN_LOG_FILE).toBe(night.runLogFile);
+    expect(process.env.NIGHT_ENDS_AT).toBe(night.endsAt);
+    expect(fs.readFileSync(path.join(stateDir, "night.lock"), "utf8").trim()).toBe(String(process.pid));
+    expect(logs[logs.length - 1]).toMatch(/^night_end:/);
+  });
+
+  it("a new night uses the run log the process already writes to", async () => {
+    const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "night-e-"));
+    const clock = { now: new Date("2025-01-01T00:00:00Z") };
+    const logs: string[] = [];
+    const scheduler = new NightScheduler({
+      stateDir,
+      targets,
+      hours: 1,
+      sweepIntervalMs: 30 * 60 * 1000,
+      maxIssuesPerSweep: 3,
+      runLogFile: "/tmp/runs/2025-01-01-run-9.log",
+      now: () => clock.now,
+      sleep: async (ms) => { clock.now = new Date(clock.now.getTime() + ms); },
+      runSweep: async () => { clock.now = new Date(clock.now.getTime() + 40 * 60 * 1000); return 0; },
+      log: (msg: string) => logs.push(msg),
+    });
+    await scheduler.run(true);
+    const night = JSON.parse(fs.readFileSync(path.join(stateDir, "night.json"), "utf-8"));
+    expect(night.runLogFile).toBe("/tmp/runs/2025-01-01-run-9.log");
+    expect(logs[0]).toBe("night_start: window ends 2025-01-01T01:00:00.000Z");
   });
 
   it("does not start a sweep when waitForNetwork returns false", async () => {
