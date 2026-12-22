@@ -261,6 +261,27 @@ export class SonarQubeClient {
     return data.projectStatus?.status ?? "NONE";
   }
 
+  /** The gate of a branch's latest analysis. Throws when SonarQube cannot be asked. */
+  public async getBranchGate(branch: string): Promise<string> {
+    const data = await this.getJson<{ projectStatus?: { status?: string } }>(
+      `/api/qualitygates/project_status?projectKey=${encodeURIComponent(this.config.sonarProjectKey)}&branch=${encodeURIComponent(branch)}`
+    );
+    return data.projectStatus?.status ?? "NONE";
+  }
+
+  /** The gate of the analysis of one commit of a branch, or null while there is no such analysis. */
+  public async getCommitGate(branch: string, sha: string): Promise<string | null> {
+    const { analyses } = await this.getJson<{ analyses?: Array<{ key: string; revision?: string }> }>(
+      `/api/project_analyses/search?project=${encodeURIComponent(this.config.sonarProjectKey)}&branch=${encodeURIComponent(branch)}&ps=100`
+    );
+    const analysis = analyses?.find((a) => a.revision === sha);
+    if (!analysis) return null;
+    const data = await this.getJson<{ projectStatus?: { status?: string } }>(
+      `/api/qualitygates/project_status?analysisId=${encodeURIComponent(analysis.key)}`
+    );
+    return data.projectStatus?.status ?? "NONE";
+  }
+
   public async getQualityGateStatus(
     projectKey?: string,
     pullRequestKey?: string

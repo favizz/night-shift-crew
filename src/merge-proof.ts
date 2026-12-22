@@ -1,5 +1,6 @@
 /** The evidence behind a merge decision, gathered the same way by the fixer and the Shepherd. */
 import fs from "fs";
+import { loadLearned } from "./guard.js";
 import type { Logger } from "./logger.js";
 import { LineCoverage, changedNewLines, decideMerge, uncoveredChangedLines } from "./proof.js";
 import { Review, reviewChange } from "./reviewer.js";
@@ -36,6 +37,8 @@ export async function proveMerge(input: {
   task: (path: string) => string;
   gate: string;
   denylist: string[] | null;
+  /** Where learned.json is: a rule whose merge was reverted counts as denylisted. */
+  stateDir?: string;
   ask: (prompt: string) => Promise<string | null>;
   logger: Logger;
 }): Promise<ChangeProof> {
@@ -64,10 +67,11 @@ export async function proveMerge(input: {
     logger,
   });
 
+  const learned = loadLearned(input.stateDir);
   const { reasons } = decideMerge({
     rule: input.rule,
     path,
-    denylist: denylist ?? [],
+    denylist: [...(denylist ?? []), ...(learned ?? []).flatMap((lesson) => (lesson.rule ? [lesson.rule] : []))],
     diffLines: change.linesChanged,
     maxAutoLines: Number(process.env.MAX_AUTO_MERGE_LINES || "10"),
     coverage,
@@ -76,6 +80,7 @@ export async function proveMerge(input: {
   });
   if (!oneFile) reasons.unshift(`the pull request changes ${change.files.length} files, not exactly one`);
   if (!denylist) reasons.unshift("config/denylist.json could not be read");
+  if (!learned) reasons.unshift("learned.json could not be read");
 
   return { reasons, path, coverage, review };
 }

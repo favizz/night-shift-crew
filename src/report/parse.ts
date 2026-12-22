@@ -21,7 +21,16 @@ export interface ShepherdVerdict {
   ts: string;
 }
 
+/** A merge that broke the base branch. Without `revertPr` it was not reverted. */
+export interface Revert {
+  target: string;
+  pr: { number: number; url?: string };
+  revertPr?: { number: number; url?: string };
+  reason: string;
+}
+
 export interface NightSummary {
+  reverts?: Revert[];
   shepherd?: ShepherdVerdict[];
   startedAt?: string;
   endedAt?: string;
@@ -53,6 +62,7 @@ export function parseNightLog(text: string): NightSummary {
     skippedRules: [],
     skippedIssues: [],
     shepherd: [],
+    reverts: [],
   };
 
   let currentTarget = "unknown";
@@ -60,6 +70,20 @@ export function parseNightLog(text: string): NightSummary {
   let currentRepo = "";
   // The Shepherd's test runs and model calls are not part of the fixer's issues.
   let inShepherd = false;
+  // Neither are the test runs and the revert pull request of the check after a merge.
+  let inGuard = false;
+  const pullRequest = (number: number) => ({
+    number,
+    url: currentRepo ? `https://github.com/${currentRepo}/pull/${number}` : undefined,
+  });
+  const revertOf = (number: number) => {
+    let revert = summary.reverts!.find((r) => r.target === currentTarget && r.pr.number === number);
+    if (!revert) {
+      revert = { target: currentTarget, pr: pullRequest(number), reason: "found earlier" };
+      summary.reverts!.push(revert);
+    }
+    return revert;
+  };
 
   const lines = text.split("\n");
   summary.lineCount = lines.length;
@@ -89,6 +113,7 @@ export function parseNightLog(text: string): NightSummary {
       currentTarget = result.split("sweep_start: ")[1];
       currentRepo = "";
       inShepherd = false;
+      inGuard = false;
       const resumed = lines[lines.indexOf(line) - 1]?.includes("sweep_resume:") ?? false;
       summary.sweeps.push({ target: currentTarget, startedAt: ts, resumed });
     } else if (result.startsWith("sweep_resume:")) {
@@ -109,6 +134,16 @@ export function parseNightLog(text: string): NightSummary {
     } else if (result.startsWith("GitHub repository: ")) {
       currentRepo = result.slice("GitHub repository: ".length).trim();
       inShepherd = false;
+      inGuard = false;
+    } else if (result.startsWith("post_merge_")) {
+      if (result.startsWith("post_merge_start:")) inGuard = true;
+      else if (/^post_merge_(ok|pending|dropped):/.test(result)) inGuard = false;
+      const match = result.match(/post_merge_broken: PR #(\d+) (.*)/);
+      if (match) revertOf(Number.parseInt(match[1], 10)).reason = match[2];
+    } else if (result.startsWith("auto_revert")) {
+      inGuard = false;
+      const match = result.match(/auto_revert: PR #(\d+) reverted by PR #(\d+)/);
+      if (match) revertOf(Number.parseInt(match[1], 10)).revertPr = pullRequest(Number.parseInt(match[2], 10));
     } else if (result.startsWith("shepherd_start:")) {
       inShepherd = true;
     } else if (result.startsWith("shepherd_verdict:")) {
@@ -146,7 +181,7 @@ export function parseNightLog(text: string): NightSummary {
       summary.modelEvents.push({ ts, kind: "exhausted", text: result });
     } else if (result.startsWith("model_none:")) {
       summary.modelEvents.push({ ts, kind: "none", text: result });
-    } else if (result.startsWith("Pull request created successfully:")) {
+    } else if (!inGuard && result.startsWith("Pull request created successfully:")) {
       const match = result.match(/#(\d+) \((.*)\)/);
       if (match) {
         const issue = summary.issues.find((i) => !i.endedAt);
@@ -195,7 +230,7 @@ export function parseNightLog(text: string): NightSummary {
     } else if (result === "verified_resolved" || result === "not_resolved") {
       const issue = summary.issues.filter((i) => i.outcome === "merged").pop();
       if (issue) issue.verified = result === "verified_resolved";
-    } else if (!inShepherd && (result.startsWith("Fix too large:") || result.startsWith("rejected_no_op:") || result.startsWith("Tests failed with exit code"))) {
+    } else if (!inShepherd && !inGuard && (result.startsWith("Fix too large:") || result.startsWith("rejected_no_op:") || result.startsWith("Tests failed with exit code"))) {
       summary.rejections.push({ ts, target: currentTarget, key: currentIssue?.key, text: result.substring(0, 200) });
     } else if (result.startsWith("acceptance_rejected:")) {
       const rejectionText = result.substring("acceptance_rejected: ".length);

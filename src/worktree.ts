@@ -188,6 +188,47 @@ export class GitWorktreeManager {
     return { path: worktreePath, conflicts };
   }
 
+  /** A detached worktree at the freshly fetched origin/<base>. */
+  public async createBaseWorktree(name: string): Promise<string> {
+    const worktreePath = this.getWorktreePath(name);
+    if (fs.existsSync(worktreePath)) await this.removeWorktree(worktreePath);
+    await this.runner("git", ["worktree", "prune"], this.config.targetRepoPath);
+    await this.fetchOrigin(this.config.baseBranch);
+
+    const added = await this.runner(
+      "git",
+      ["worktree", "add", "--detach", worktreePath, `origin/${this.config.baseBranch}`],
+      this.config.targetRepoPath
+    );
+    if (added.exitCode !== 0) {
+      throw new Error("git worktree add failed: " + redactSecrets(added.stderr || added.stdout, this.config));
+    }
+    this.linkNodeModules(worktreePath);
+    return worktreePath;
+  }
+
+  /**
+   * `git revert` one commit on top of origin/<base> and push the result as `branchName`. Returns the
+   * head of that branch. The branch is the crew's own, so what an interrupted attempt pushed is replaced.
+   */
+  public async pushRevertBranch(branchName: string, commitSha: string): Promise<string> {
+    const worktreePath = await this.createBaseWorktree(branchName);
+    try {
+      const reverted = await this.runner("git", ["revert", "--no-edit", commitSha], worktreePath);
+      if (reverted.exitCode !== 0) {
+        throw new Error(`git revert of ${commitSha} failed: ` + redactSecrets(reverted.stderr || reverted.stdout, this.config));
+      }
+      const headSha = await this.getHeadCommitSha(worktreePath);
+      const pushed = await this.runner("git", ["push", "--force", "origin", `HEAD:refs/heads/${branchName}`], worktreePath);
+      if (pushed.exitCode !== 0) {
+        throw new Error("git push failed: " + redactSecrets(pushed.stderr, this.config));
+      }
+      return headSha;
+    } finally {
+      await this.removeWorktree(worktreePath);
+    }
+  }
+
   public async resetWorktree(worktreePath: string): Promise<void> {
     await this.runner("git", ["checkout", "--", "."], worktreePath);
     await this.runner("git", ["clean", "-fd", "-e", "node_modules"], worktreePath);

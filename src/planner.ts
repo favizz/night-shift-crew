@@ -3,6 +3,7 @@ import { Config } from "./config.js";
 import { Logger } from "./logger.js";
 import { getFilePathFromComponent } from "./sonar-path.js";
 import { isProductCode } from "./proof.js";
+import { loadLearned } from "./guard.js";
 import { CheckpointManager, WorkflowCheckpointState } from "./checkpoint.js";
 import { SonarQubeClient, SonarIssue } from "./sonarqube.js";
 
@@ -58,11 +59,17 @@ export class PlannerAgent {
     } catch (e) {
       this.logger.warnLegacy(`Failed to load skip-issues.json: ${e}`);
     }
-    const skippedKeys = new Set(skipConfig.skip.map((s) => s.key));
     const skipReasons = new Map(skipConfig.skip.map((s) => [s.key, s.reason]));
 
+    // Issues whose fix was merged and had to be reverted are not tried again.
+    const learned = loadLearned(this.config.stateDir);
+    if (!learned) this.logger.warnLegacy("Failed to load learned.json");
+    for (const lesson of learned ?? []) {
+      if (lesson.issueKey) skipReasons.set(lesson.issueKey, `its merged fix was reverted: ${lesson.reason}`);
+    }
+
     fetchedIssues = fetchedIssues.filter((issue) => {
-      if (skippedKeys.has(issue.key)) {
+      if (skipReasons.has(issue.key)) {
         this.logger.infoLegacy(`skipped_issue: ${issue.key} reason=${skipReasons.get(issue.key)}`);
         return false;
       }

@@ -143,6 +143,8 @@ interface FakePr {
   merged: boolean;
   /** The head commit that was merged. */
   mergedSha?: string;
+  /** The squash commit on the base branch. */
+  mergeCommit?: string;
   labels: string[];
   comments: string[];
 }
@@ -174,6 +176,7 @@ const githubPr = (pr: FakePr) => ({
   body: pr.body,
   state: pr.state,
   merged: pr.merged,
+  merge_commit_sha: pr.mergeCommit ?? null,
   head: { ref: pr.head, sha: headSha(pr), repo: { full_name: REPO } },
   base: { ref: pr.base },
 });
@@ -185,7 +188,7 @@ function mergeInOrigin(pr: FakePr, title: string): void {
   const tree = git(dirs.origin, "merge-tree", "--write-tree", base, sha).split("\n")[0];
   const commit = git(dirs.origin, "commit-tree", tree, "-p", base, "-m", title);
   git(dirs.origin, "update-ref", `refs/heads/${pr.base}`, commit, base);
-  Object.assign(pr, { merged: true, state: "closed", mergedSha: sha });
+  Object.assign(pr, { merged: true, state: "closed", mergedSha: sha, mergeCommit: commit });
 }
 
 type Reply = [status: number, body: unknown] | "no-reply";
@@ -201,6 +204,9 @@ function sonarReply(url: URL): Reply {
   }
   if (url.pathname === "/api/project_pull_requests/list") {
     return [200, { pullRequests: prs.map((pr) => ({ key: String(pr.number), branch: pr.head, commit: { sha: headSha(pr) } })) }];
+  }
+  if (url.pathname === "/api/project_analyses/search") {
+    return [200, { analyses: prs.filter((pr) => pr.mergeCommit).map((pr) => ({ key: `A${pr.number}`, revision: pr.mergeCommit })) }];
   }
   if (url.pathname === "/api/qualitygates/project_status") return [200, { projectStatus: { status: "OK", conditions: [] } }];
   return [404, { message: "not faked" }];
@@ -436,6 +442,8 @@ async function main(): Promise<boolean> {
   const inOrigin = PRODUCTS.filter((p) => git(dirs.origin, "show", `main:${p.file}`).includes(p.fix)).length;
   const merged = prs.filter((pr) => pr.merged).length;
   checks.push(["all three merged", merged === 3 && inOrigin === 3, `${merged} merged, ${inOrigin} fixes on origin/main`]);
+  const healthy = fs.existsSync(logFile) ? (fs.readFileSync(logFile, "utf8").match(/post_merge_ok: PR #\d+/g) ?? []) : [];
+  checks.push(["every merge passed the post-merge check", new Set(healthy).size === 3, `${new Set(healthy).size} of 3`]);
 
   // The crew's own account must agree: the Shepherd can merge a pull request the fixer lost track of.
   const checkpointFile = path.join(dirs.state, "checkpoint.json");

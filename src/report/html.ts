@@ -16,7 +16,7 @@ export function renderHtmlPage(s: NightSummary, ctx: RenderContext): string {
   const end = s.endedAt ?? s.lastTs ?? "";
   const date = start.slice(0, 10);
   const mins = Math.max(0, Math.round((Date.parse(end) - Date.parse(start)) / 60000)) || 0;
-  const { merged, waiting, backlog } = tally(s);
+  const { merged, waiting, backlog, reverts, reverted, revertOf } = tally(s);
   const notFixed = s.issues.filter(i => i.outcome === "failed" || i.outcome === "skipped");
   const repos = new Set(s.sweeps.map(w => w.target)).size;
   const integrity = ctx.integrity.ok
@@ -65,12 +65,14 @@ code{font-size:13px}
 </style></head><body><main>
 <h1>Morning report · ${esc(date)}</h1>
 <div class="meta"><span>${wib(start)}–${wib(end)} WIB · ${Math.floor(mins / 60)}h ${mins % 60}m · ${s.sweeps.length} sweeps over ${repos} repos</span>${integrity}<span>log <code>${esc(ctx.logFile)}</code></span></div>
-<div class="tiles">${tile(merged.length, "merged", "ok")}${tile(waiting.length, "waiting for you", "warn")}${tile(notFixed.length, "not fixed", notFixed.length ? "bad" : "")}${tile(s.rejections.length, "changes rejected", "")}</div>
+<div class="tiles">${tile(merged.length, "merged", "ok")}${tile(reverted, "reverted", reverts.length ? "bad" : "")}${tile(waiting.length, "waiting for you", "warn")}${tile(notFixed.length, "not fixed", notFixed.length ? "bad" : "")}${tile(s.rejections.length, "changes rejected", "")}</div>
 <p class="promise">Nothing merged without a passing SonarQube quality gate. Main branch gate now: ${Object.entries(ctx.gates).map(([n, g]) => `${esc(n)} ${gateBadge(g)}`).join(" · ") || "n/a"}</p>
 <h2>Waiting for you</h2>
 ${waiting.length ? table(["Repo", "PR", "Rule", "Severity", "Gate"], waiting.map(i => [esc(i.target), prLink(i), esc(rule(i.rule)), esc(i.severity), gateBadge(i.gate)])) : empty("Nothing is waiting for you.")}
 <h2>Merged</h2>
-${merged.length ? table(["Repo", "PR", "Rule", "Severity", "SonarQube confirms fixed"], merged.map(i => [esc(i.target), prLink(i), esc(rule(i.rule ?? "backlog")), esc(i.severity ?? "-"), i.verified === true ? badge("yes", "ok") : i.verified === false ? badge("no", "bad") : badge("not checked", "muted")])) : empty("Nothing was merged tonight.")}
+${merged.length ? table(["Repo", "PR", "Rule", "Severity", "SonarQube confirms fixed"], merged.map(i => [esc(i.target), prLink(i), esc(rule(i.rule ?? "backlog")), esc(i.severity ?? "-"), revertOf(i.target, i.pr)?.revertPr ? badge("reverted", "bad") : i.verified === true ? badge("yes", "ok") : i.verified === false ? badge("no", "bad") : badge("not checked", "muted")])) : empty("Nothing was merged tonight.")}
+<h2>Reverted</h2>
+${reverts.length ? table(["Repo", "PR", "Reverted by", "Why"], reverts.map(r => [esc(r.target), prLink(r), r.revertPr ? prLink({ pr: r.revertPr }) : badge("not reverted", "bad"), esc(r.reason)])) : empty("Nothing was reverted.")}
 <h2>Reviewed backlog</h2>
 ${backlog.length ? table(["Repo", "PR", "Decision", "Reason"], backlog.map(v => [esc(v.target), prLink(v), badge(v.decision.replace(/_/g, " "), v.decision === "merged" ? "ok" : v.decision === "conflict" ? "bad" : "warn"), esc(v.reason)])) : empty("No backlog pull request was judged.")}
 <h2>What went wrong</h2>
