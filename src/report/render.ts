@@ -1,10 +1,15 @@
-import type { IssueOutcome, NightSummary, ShepherdVerdict } from "./parse.js";
+import type { NightSummary } from "./parse.js";
 import { renderHtmlPage } from "./html.js";
+import { lastNight, nothingCaught, refusedBy } from "./story.js";
+import { tally } from "./tally.js";
+
+export { tally };
 
 export interface RenderContext {
   logFile: string;
   integrity: { ok: boolean; lines: number; brokenAt?: number };
-  gates: Record<string, string>;
+  /** The main-branch gate of each repo. A missing, empty or "UNKNOWN" entry is a gate that is not known. */
+  gates: Record<string, string | undefined>;
 }
 
 export function wib(ts?: string): string {
@@ -17,81 +22,82 @@ export function shortRule(rule: string): string {
   return idx === -1 ? rule : rule.slice(idx + 1);
 }
 
-function formatTime(ts: string): string {
-  return wib(ts);
+/** A gate to show: the known value, or a dash. */
+export function gateText(gate?: string): string {
+  const g = gate?.trim();
+  return !g || g.toUpperCase() === "UNKNOWN" ? "-" : g;
+}
+
+/** The gates that are known, as `repo OK` entries. */
+export function knownGates(gates: Record<string, string | undefined>): string[] {
+  return Object.entries(gates).filter(([, g]) => gateText(g) !== "-").map(([repo, g]) => `${repo} ${gateText(g)}`);
+}
+
+/** Last line of defence: a report never prints the words undefined or NaN, whatever the log said. */
+export function scrub(text: string): string {
+  return text.replace(/\b(?:undefined|NaN)\b/g, "-");
+}
+
+/** How long the night was, or a dash when the log does not say. */
+export function durationText(s: NightSummary): string {
+  const start = Date.parse(s.startedAt ?? s.firstTs ?? "");
+  const end = Date.parse(s.endedAt ?? s.lastTs ?? "");
+  if (Number.isNaN(start) || Number.isNaN(end) || end < start) return "-";
+  const minutes = Math.round((end - start) / 60000);
+  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+}
+
+/** Lines without the repeats, in order. */
+export function unique<T>(items: T[]): T[] {
+  return [...new Set(items)];
 }
 
 function formatDate(ts: string): string {
   return ts.slice(0, 10);
 }
 
-function escapeHtml(s: string): string {
-  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-}
-
-/** The night's merged and waiting pull requests, counting what the Shepherd merged. */
-export function tally(s: NightSummary) {
-  const backlog = s.shepherd ?? [];
-  const byShepherd = backlog.filter((v) => v.decision === "merged");
-  const sameAs = (i: IssueOutcome) => (v: ShepherdVerdict) => v.target === i.target && v.pr.number === i.pr?.number;
-  const fixerMerged = s.issues.filter((i) => i.outcome === "merged");
-  const waiting = s.issues.filter((i) => i.outcome === "needs_approval" && !byShepherd.some(sameAs(i)));
-  const merged = [
-    ...fixerMerged.map((i) => ({
-      target: i.target,
-      pr: i.pr as { number: number; url?: string } | undefined,
-      rule: i.rule as string | undefined,
-      severity: i.severity as string | undefined,
-      verified: i.verified,
-    })),
-    ...byShepherd
-      .filter((v) => !fixerMerged.some((i) => sameAs(i)(v)))
-      .map((v) => {
-        const issue = s.issues.find((i) => sameAs(i)(v));
-        return { target: v.target, pr: v.pr, rule: issue?.rule, severity: issue?.severity, verified: issue?.verified };
-      }),
-  ];
-  const reverts = s.reverts ?? [];
-  const reverted = reverts.filter((r) => r.revertPr).length;
-  const revertOf = (target: string, pr?: { number: number }) =>
-    reverts.find((r) => r.target === target && r.pr.number === pr?.number);
-  return { backlog, merged, waiting, reverts, reverted, unreverted: reverts.length - reverted, revertOf };
-}
-
 export function renderMarkdown(s: NightSummary, ctx: RenderContext): string {
-  const date = formatDate(s.startedAt || s.sweeps[0]?.startedAt || "0000-00-00");
-  const startTime = formatTime(s.startedAt || s.sweeps[0]?.startedAt || "");
-  const endTime = formatTime(s.endedAt || s.sweeps[s.sweeps.length - 1]?.endedAt || "");
-  
-  const diff = new Date(s.endedAt || "").getTime() - new Date(s.startedAt || "").getTime();
-  const hours = Math.floor(diff / 3600000);
-  const minutes = Math.floor((diff % 3600000) / 60000);
-  const duration = `${hours}h ${minutes}m`;
+  const date = formatDate(s.startedAt || s.firstTs || s.sweeps[0]?.startedAt || "0000-00-00");
+  const time = (ts?: string) => wib(ts) || "-";
+  const startTime = time(s.startedAt || s.firstTs || s.sweeps[0]?.startedAt);
+  const endTime = time(s.endedAt || s.lastTs || s.sweeps[s.sweeps.length - 1]?.endedAt);
+  const duration = durationText(s);
 
   const totals = tally(s);
   const merged = totals.merged.length;
   const waiting = totals.waiting.length;
-  const prLink = (pr?: { number: number; url?: string }) => pr?.url ? `[#${pr.number}](${pr.url})` : `#${pr?.number}`;
+  const prLink = (pr?: { number: number; url?: string }) =>
+    !pr || !Number.isSafeInteger(pr.number) ? "-" : pr.url ? `[#${pr.number}](${pr.url})` : `#${pr.number}`;
   const cell = (text: string) => text.replace(/\|/g, "\\|");
   const notFixed = s.issues.filter(i => i.outcome === "failed" || i.outcome === "skipped").length;
   const targetCount = new Set(s.sweeps.map(sw => sw.target)).size;
+  const gates = knownGates(ctx.gates);
 
   const lines = [
     `# Morning report: night of ${date}`,
-    `${startTime} to ${endTime} · ${duration} · log \`${ctx.logFile}\` (${ctx.integrity.lines} lines, ${ctx.integrity.ok ? "hash chain verified" : `hash chain BROKEN at line ${ctx.integrity.brokenAt}`})`,
+    `${startTime} to ${endTime} · ${duration} · log \`${ctx.logFile}\` (${ctx.integrity.lines} lines, ${ctx.integrity.ok ? "hash chain verified" : `hash chain BROKEN at line ${ctx.integrity.brokenAt ?? "-"}`})`,
+    "",
+    "## Last night",
+    lastNight(s),
     "",
     "## TL;DR",
     `- **${merged} merged, ${waiting} waiting for you, ${notFixed} not fixed** across ${targetCount} repos in ${s.sweeps.length} sweeps.`,
+    ...(totals.caught.length > 0 ? [`- **${totals.caught.length} caught before merge** by the reviewer or the proof rule.`] : []),
     ...(totals.reverts.length > 0
       ? [`- **${totals.reverted} reverted** after breaking the base branch${totals.unreverted > 0 ? `; **${totals.unreverted} broken and not reverted, look now**` : ""}.`]
       : []),
     "- Nothing merged without a passing SonarQube quality gate.",
-    `- Main branch quality gate now: ${Object.entries(ctx.gates).map(([k, v]) => `${k} ${v}`).join(", ")}.`,
+    `- Main branch quality gate now: ${gates.length > 0 ? gates.join(", ") : "not checked"}.`,
     "",
     "## Waiting for you",
-    waiting > 0 
-      ? `| Repo | PR | Rule | Severity | Gate |\n|---|---|---|---|---|\n${totals.waiting.map(i => `| ${i.target} | [#${i.pr?.number}](${i.pr?.url}) | ${shortRule(i.rule)} | ${i.severity} | ${i.gate} |`).join("\n")}`
+    waiting > 0
+      ? `| Repo | PR | Rule | Severity | Gate |\n|---|---|---|---|---|\n${totals.waiting.map(i => `| ${i.target} | ${prLink(i.pr)} | ${shortRule(i.rule)} | ${i.severity} | ${gateText(i.gate)} |`).join("\n")}`
       : "Nothing is waiting for you.",
+    "",
+    "## Caught before merge",
+    totals.caught.length > 0
+      ? `| Repo | PR | Refused by | Why |\n|---|---|---|---|\n${totals.caught.map(c => `| ${c.target} | ${prLink(c.pr)} | ${refusedBy(c)} | ${cell(c.reason)} |`).join("\n")}`
+      : nothingCaught(s),
     "",
     "## Merged",
     merged > 0
@@ -119,30 +125,30 @@ export function renderMarkdown(s: NightSummary, ctx: RenderContext): string {
     "",
     "## Skipped on purpose",
     (s.skippedRules.length > 0 || s.skippedIssues.length > 0)
-      ? [
+      ? unique([
           ...s.skippedRules.map(sr => `- ${sr.target}: ${sr.rule} x${sr.count}: ${sr.reason}`),
           ...s.skippedIssues.map(si => `- Issue ${si.key}: ${si.reason}`)
-        ].join("\n")
+        ]).join("\n")
       : "Nothing was skipped.",
     "",
     "## Timeline",
-    `| Time | Event |\n|---|---|\n| ${startTime} | Night started (window to ${wib(s.windowEndsAt)}) |`,
+    `| Time | Event |\n|---|---|\n| ${startTime} | Night started (window to ${time(s.windowEndsAt)}) |`,
     ...s.sweeps.map(sw => {
-      const issues = s.issues.filter(i => i.startedAt && new Date(i.startedAt) >= new Date(sw.startedAt) && new Date(i.startedAt) <= (new Date(sw.endedAt || "9999-12-31")));
+      const issues = s.issues.filter(i => i.target === sw.target && Date.parse(i.startedAt) >= Date.parse(sw.startedAt) && Date.parse(i.startedAt) <= Date.parse(sw.endedAt ?? "9999-12-31"));
       const issueStr = issues.length > 0 ? `: ${issues.map(i => `${shortRule(i.rule)} -> ${i.outcome}${i.pr ? `, PR #${i.pr.number}` : ""}`).join("; ")}` : "";
-      return `| ${formatTime(sw.startedAt)} | ${sw.target} sweep${issueStr} |`;
+      return `| ${time(sw.startedAt)} | ${sw.target} sweep${issueStr} |`;
     }),
     `| ${endTime} | Idle checks: ${s.idleLines} |`,
     `| ${endTime} | Night ended |`,
     "",
     "## Numbers",
-    "| Sweeps | Issues tried | PRs opened | Merged | Reverted | Waiting | Not fixed | Rejected changes | Idle checks |",
-    "|---|---|---|---|---|---|---|---|---|",
-    `| ${s.sweeps.length} | ${s.issues.length} | ${s.issues.filter(i => i.pr).length} | ${merged} | ${totals.reverted} | ${waiting} | ${notFixed} | ${s.rejections.length} | ${s.idleLines} |`
+    "| Sweeps | Issues tried | PRs opened | Merged | Caught before merge | Reverted | Waiting | Not fixed | Rejected changes | Idle checks |",
+    "|---|---|---|---|---|---|---|---|---|---|",
+    `| ${s.sweeps.length} | ${s.issues.length} | ${s.issues.filter(i => i.pr).length} | ${merged} | ${totals.caught.length} | ${totals.reverted} | ${waiting} | ${notFixed} | ${s.rejections.length} | ${s.idleLines} |`
   ];
-  return lines.join("\n");
+  return scrub(lines.join("\n"));
 }
 
 export function renderHtml(s: NightSummary, ctx: RenderContext): string {
-  return renderHtmlPage(s, ctx);
+  return scrub(renderHtmlPage(s, ctx));
 }

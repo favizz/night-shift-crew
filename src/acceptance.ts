@@ -10,6 +10,7 @@ export interface FixCandidate {
 
 export interface AcceptanceDeps {
   maxDiffLines: number;
+  /** Type-checks (when the target has a command), then runs the tests. */
   runTests: () => Promise<{ ok: boolean; detail?: string }>;
 }
 
@@ -36,7 +37,7 @@ export function fixConstraints(c: FixCandidate, d: AcceptanceDeps): AcceptanceCo
       label: "real change",
       run: async () => ({ ok: !isNoOpDiff(c.unifiedDiff), detail: "the diff only adds comments, braces or empty conditions" }),
     },
-    { kind: "command", label: "tests pass", run: d.runTests },
+    { kind: "command", label: "type check and tests pass", run: d.runTests },
   ];
 }
 

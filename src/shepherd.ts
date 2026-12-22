@@ -221,7 +221,11 @@ export class ShepherdAgent {
     if (!(await this.network.isOnline())) throw new NetworkInterruptedError("network offline during the tests", false);
     j.verdict = {
       decision: "kept",
-      reasons: [`the tests fail with ${this.deps.config.baseBranch} merged in: ${oneLine(result.detail ?? "no output")}`],
+      reasons: [
+        result.typecheck
+          ? `the type check fails with ${this.deps.config.baseBranch} merged in: ${oneLine(result.detail ?? "no output")}`
+          : `the tests fail with ${this.deps.config.baseBranch} merged in: ${oneLine(result.detail ?? "no output")}`,
+      ],
     };
   }
 

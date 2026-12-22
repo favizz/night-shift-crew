@@ -22,6 +22,7 @@ interface Target {
   baseBranch: string;
   testCommand: string;
   coverageCommand?: string;
+  typecheckCommand?: string;
 }
 
 interface NightConfig {
@@ -214,6 +215,7 @@ export function sweepEnv(target: Target, stateDir: string, base: NodeJS.ProcessE
     TEST_COMMAND: target.testCommand,
     // Always set, so a target without one never inherits another's.
     COVERAGE_COMMAND: target.coverageCommand ?? "",
+    TYPECHECK_COMMAND: target.typecheckCommand ?? "",
     STATE_DIR: path.join(stateDir, target.name),
     MODELS_STATE_FILE: path.join(stateDir, "models.json"),
   };

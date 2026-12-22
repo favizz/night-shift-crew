@@ -16,6 +16,8 @@ export interface Config {
   testCommand: string;
   /** Runs the tests with coverage. Without it coverage is unknown and nothing is merged automatically. */
   coverageCommand?: string;
+  /** Type-checks the target. Run before its tests; a type error fails the check. Empty or absent: no type check. */
+  typecheckCommand?: string;
   maxDiffLines: number;
 }
 
@@ -40,6 +42,7 @@ export function loadConfig(overrideEnv?: Record<string, string>): Config {
   const testCommand = env.TEST_COMMAND || "npm test";
   const maxDiffLines = Number.parseInt(env.MAX_DIFF_LINES || "20", 10);
   const coverageCommand = env.COVERAGE_COMMAND || undefined;
+  const typecheckCommand = env.TYPECHECK_COMMAND?.trim() || undefined;
 
   return {
     geminiApiKey,
@@ -56,6 +59,7 @@ export function loadConfig(overrideEnv?: Record<string, string>): Config {
     baseBranch,
     testCommand,
     coverageCommand,
+    typecheckCommand,
     maxDiffLines,
   };
 }

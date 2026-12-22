@@ -244,6 +244,9 @@ export class GitWorktreeManager {
       `First call the SonarQube MCP tool show_rule with rule key ${issue.rule} and follow its "How to fix" guidance. You may also use search_sonar_issues_in_projects to see the issue in context. You cannot change issue statuses; fix the code.`,
       extraTask || "",
       `To check your change, run: CI=true ${this.config.testCommand}. That is the project's full test suite; it must pass. A source file has no tests of its own, so do not pass the source file to the test runner. Never run a command in watch mode.`,
+      this.config.typecheckCommand?.trim()
+        ? `Your change must also type-check, because passing tests are not enough: run ${this.config.typecheckCommand.trim()}. It must report no errors.`
+        : "",
       `When done, stop.`
     ]
       .filter(Boolean)
@@ -431,8 +434,36 @@ export class GitWorktreeManager {
     return (await this.runTestsDetailed(worktreePath)).ok;
   }
 
-  /** Run the target's tests; on failure return the last useful output lines (no Node warnings, secrets redacted). */
-  public async runTestsDetailed(worktreePath: string): Promise<{ ok: boolean; detail?: string }> {
+  /**
+   * Type-check the target, when it has a command. On a type error returns the first error lines
+   * (secrets redacted) and logs `typecheck_failed: <first error line>`; null when it passes or there is none.
+   */
+  private async runTypecheck(worktreePath: string): Promise<{ ok: false; detail: string } | null> {
+    const command = this.config.typecheckCommand?.trim();
+    if (!command) return null;
+    this.logger.infoLegacy(`Type-checking worktree ${worktreePath}...`);
+    const [cmd, ...args] = command.split(/\s+/);
+    const result = await this.runner(cmd, args, worktreePath, { ...process.env, CI: "true" });
+    if (result.exitCode === 0) return null;
+    const lines = `${result.stdout}\n${result.stderr}`
+      .split("\n")
+      .map((l) => l.trimEnd())
+      .filter((l) => l.trim() && !/ExperimentalWarning|--trace-warnings/.test(l));
+    const errors = lines.filter((l) => /\berror TS\d+/.test(l));
+    const first = (errors.length > 0 ? errors : lines).slice(0, 3);
+    const firstLine = redactSecrets(first[0] ?? `exit code ${result.exitCode}`, this.config).trim();
+    this.logger.warnLegacy(`typecheck_failed: ${firstLine}`);
+    const detail = redactSecrets(`type check failed (exit code ${result.exitCode}): ${first.join("\n")}`, this.config);
+    return { ok: false, detail };
+  }
+
+  /**
+   * Type-check, then run the target's tests; on failure return the last useful output lines (no Node
+   * warnings, secrets redacted). `typecheck` is set when the failure is a type error.
+   */
+  public async runTestsDetailed(worktreePath: string): Promise<{ ok: boolean; detail?: string; typecheck?: boolean }> {
+    const typeError = await this.runTypecheck(worktreePath);
+    if (typeError) return { ...typeError, typecheck: true };
     this.logger.infoLegacy(`Running tests in worktree ${worktreePath}...`);
     const [cmd, ...args] = this.config.testCommand.split(" ");
     const result = await this.runner(cmd, args, worktreePath, { ...process.env, CI: "true" });
