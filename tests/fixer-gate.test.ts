@@ -7,7 +7,7 @@ import { GitHubClient } from '../src/github.js';
 import { GitWorktreeManager } from '../src/worktree.js';
 import { CheckpointManager } from '../src/checkpoint.js';
 import { NetworkGuard } from '../src/network.js';
-import { provenChange } from './proven-change.js';
+import { provenChange, quietGuard } from './proven-change.js';
 
 describe('FixerAgent Gate', () => {
   let fixer: FixerAgent;
@@ -62,7 +62,8 @@ describe('FixerAgent Gate', () => {
       mockGithubClient,
       mockWorktreeManager,
       mockCheckpointManager,
-      new NetworkGuard({ urls: ['http://x'], log: () => {}, probe: async () => true })
+      new NetworkGuard({ urls: ['http://x'], log: () => {}, probe: async () => true }),
+      quietGuard()
     );
     delete process.env.MERGE_MODE;
     delete process.env.MAX_AUTO_MERGE_LINES;

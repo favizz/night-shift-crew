@@ -8,7 +8,7 @@ import type { OpenPullRequest } from "../src/github.js";
 import { NoModelAvailableError } from "../src/models.js";
 import { parseNightLog } from "../src/report/parse.js";
 import { renderHtml, renderMarkdown } from "../src/report/render.js";
-import { provenChange } from "./proven-change.js";
+import { provenChange, quietGuard } from "./proven-change.js";
 
 let stateDir: string;
 let logs: string[];
@@ -17,6 +17,7 @@ let sonar: any;
 let wt: any;
 let open: OpenPullRequest[];
 let online: boolean;
+let guard: ReturnType<typeof quietGuard>;
 const env = { MERGE_MODE: process.env.MERGE_MODE, SHEPHERD_BATCH: process.env.SHEPHERD_BATCH, MAX_AUTO_MERGE_LINES: process.env.MAX_AUTO_MERGE_LINES };
 
 const logger = {
@@ -46,6 +47,7 @@ const sweep = () =>
     sonar,
     worktrees: wt,
     network: { isOnline: async () => online },
+    guard,
   }).run();
 
 const state = () => {
@@ -60,6 +62,7 @@ beforeEach(() => {
   logs = [];
   open = [pr(1)];
   online = true;
+  guard = quietGuard();
   delete process.env.MERGE_MODE;
   delete process.env.SHEPHERD_BATCH;
   delete process.env.MAX_AUTO_MERGE_LINES;
@@ -232,6 +235,26 @@ describe("ShepherdAgent", () => {
     await expect(sweep()).resolves.toBeUndefined();
     expect(logs).toContain("shepherd_paused: fetch failed; retrying next sweep");
     expect(state()).toEqual({});
+  });
+
+  it("checks the base branch right after its merge", async () => {
+    await sweep();
+    expect(guard.beforeMerge).toHaveBeenCalledWith({ pr: 1, issueKey: undefined, rule: "typescript:S1" });
+    expect(guard.afterMerge).toHaveBeenCalledWith(1);
+    expect(guard.beforeMerge.mock.invocationCallOrder[0]).toBeLessThan(github.mergePullRequest.mock.invocationCallOrder[0]);
+    expect(github.mergePullRequest.mock.invocationCallOrder[0]).toBeLessThan(guard.afterMerge.mock.invocationCallOrder[0]);
+  });
+
+  it("judges and merges nothing more once auto-merge is stopped", async () => {
+    open = [pr(1), pr(2)];
+    guard.afterMerge.mockImplementation(async () => {
+      guard.stopReason.mockReturnValue("auto-merge is stopped");
+      return "broken";
+    });
+    await sweep();
+    expect(github.mergePullRequest).toHaveBeenCalledTimes(1);
+    expect(wt.createPrWorktree).toHaveBeenCalledTimes(1);
+    expect(Object.keys(state())).toEqual(["1"]);
   });
 
   it("says so when GitHub refuses the merge", async () => {

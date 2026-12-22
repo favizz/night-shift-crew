@@ -17,6 +17,12 @@ Anything else is labeled `needs-approval`, with the reasons in a PR comment. `ME
 
 Coverage comes from `COVERAGE_COMMAND` (`coverageCommand` in `config/targets.json`), a Vitest command that writes an `lcov` report. A target without one is never merged automatically.
 
+## Safety net after a merge
+
+After every merge by the Fixer or the Shepherd, the crew tests a detached worktree of `origin/<base>` (one retry) and waits up to 5 minutes for SonarQube to analyse the merge commit. The merge is broken when the tests fail twice, or the base branch's quality gate was OK just before the merge and is ERROR for the merge commit. A broken merge is taken back: `git revert` of the squash commit on `revert/pr-<n>`, a pull request `Revert: <title>` with the evidence, merged by the crew. If that cannot be applied or merged, the pull request is labeled `needs-human` and nothing more is merged automatically for that target for the rest of the run (the night window, or the process when started by hand). Auto-merging is also held while a known-broken merge still waits to be reverted.
+
+`state/<target>/learned.json` keeps the lesson: the planner skips the issue, and the rule counts as denylisted. Delete an entry to lift it. A check that a quota or network error interrupted stays in `state/<target>/guard.json` and is done at the start of the next sweep.
+
 ## Setup
 
 1. **Install dependencies:**

@@ -51,7 +51,11 @@ export function tally(s: NightSummary) {
         return { target: v.target, pr: v.pr, rule: issue?.rule, severity: issue?.severity, verified: issue?.verified };
       }),
   ];
-  return { backlog, merged, waiting };
+  const reverts = s.reverts ?? [];
+  const reverted = reverts.filter((r) => r.revertPr).length;
+  const revertOf = (target: string, pr?: { number: number }) =>
+    reverts.find((r) => r.target === target && r.pr.number === pr?.number);
+  return { backlog, merged, waiting, reverts, reverted, unreverted: reverts.length - reverted, revertOf };
 }
 
 export function renderMarkdown(s: NightSummary, ctx: RenderContext): string {
@@ -78,6 +82,9 @@ export function renderMarkdown(s: NightSummary, ctx: RenderContext): string {
     "",
     "## TL;DR",
     `- **${merged} merged, ${waiting} waiting for you, ${notFixed} not fixed** across ${targetCount} repos in ${s.sweeps.length} sweeps.`,
+    ...(totals.reverts.length > 0
+      ? [`- **${totals.reverted} reverted** after breaking the base branch${totals.unreverted > 0 ? `; **${totals.unreverted} broken and not reverted, look now**` : ""}.`]
+      : []),
     "- Nothing merged without a passing SonarQube quality gate.",
     `- Main branch quality gate now: ${Object.entries(ctx.gates).map(([k, v]) => `${k} ${v}`).join(", ")}.`,
     "",
@@ -88,8 +95,13 @@ export function renderMarkdown(s: NightSummary, ctx: RenderContext): string {
     "",
     "## Merged",
     merged > 0
-      ? `| Repo | PR | Rule | Severity | Confirmed fixed by SonarQube |\n|---|---|---|---|---|\n${totals.merged.map(i => `| ${i.target} | ${prLink(i.pr)} | ${i.rule ? shortRule(i.rule) : "backlog"} | ${i.severity ?? "-"} | ${i.verified ? "yes" : i.verified === false ? "no" : "not checked"} |`).join("\n")}`
+      ? `| Repo | PR | Rule | Severity | Confirmed fixed by SonarQube |\n|---|---|---|---|---|\n${totals.merged.map(i => `| ${i.target} | ${prLink(i.pr)} | ${i.rule ? shortRule(i.rule) : "backlog"} | ${i.severity ?? "-"} | ${totals.revertOf(i.target, i.pr)?.revertPr ? "reverted" : i.verified ? "yes" : i.verified === false ? "no" : "not checked"} |`).join("\n")}`
       : "Nothing was merged tonight.",
+    "",
+    "## Reverted",
+    totals.reverts.length > 0
+      ? `| Repo | PR | Reverted by | Why |\n|---|---|---|---|\n${totals.reverts.map(r => `| ${r.target} | ${prLink(r.pr)} | ${r.revertPr ? prLink(r.revertPr) : "**not reverted**"} | ${cell(r.reason)} |`).join("\n")}`
+      : "Nothing was reverted.",
     "",
     "## Reviewed backlog",
     totals.backlog.length > 0
@@ -124,9 +136,9 @@ export function renderMarkdown(s: NightSummary, ctx: RenderContext): string {
     `| ${endTime} | Night ended |`,
     "",
     "## Numbers",
-    "| Sweeps | Issues tried | PRs opened | Merged | Waiting | Not fixed | Rejected changes | Idle checks |",
-    "|---|---|---|---|---|---|---|---|",
-    `| ${s.sweeps.length} | ${s.issues.length} | ${s.issues.filter(i => i.pr).length} | ${merged} | ${waiting} | ${notFixed} | ${s.rejections.length} | ${s.idleLines} |`
+    "| Sweeps | Issues tried | PRs opened | Merged | Reverted | Waiting | Not fixed | Rejected changes | Idle checks |",
+    "|---|---|---|---|---|---|---|---|---|",
+    `| ${s.sweeps.length} | ${s.issues.length} | ${s.issues.filter(i => i.pr).length} | ${merged} | ${totals.reverted} | ${waiting} | ${notFixed} | ${s.rejections.length} | ${s.idleLines} |`
   ];
   return lines.join("\n");
 }

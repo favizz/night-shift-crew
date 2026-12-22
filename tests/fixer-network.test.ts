@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { FixerAgent } from "../src/fixer.js";
 import { NetworkGuard, NetworkInterruptedError } from "../src/network.js";
-import { provenChange } from "./proven-change.js";
+import { provenChange, quietGuard } from "./proven-change.js";
 
 const issue = { key: "I1", rule: "rule1", component: "c", severity: "MINOR" };
 
@@ -34,7 +34,8 @@ describe("FixerAgent network handling", () => {
       github,
       wt,
       checkpoint,
-      guard
+      guard,
+      quietGuard()
     );
   }
 

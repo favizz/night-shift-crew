@@ -1,5 +1,13 @@
 import { vi } from "vitest";
 
+/** A post-merge guard that finds nothing to say, for tests of what comes before it. */
+export const quietGuard = () => ({
+  stopReason: vi.fn().mockReturnValue(null),
+  beforeMerge: vi.fn(),
+  mergeFailed: vi.fn(),
+  afterMerge: vi.fn().mockResolvedValue("ok"),
+});
+
 /** Worktree mocks under which the merge proof succeeds. */
 export const provenChange = () => ({
   getPrChange: vi.fn().mockResolvedValue({

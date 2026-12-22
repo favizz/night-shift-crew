@@ -6,6 +6,7 @@ import { GitWorktreeManager } from "./worktree.js";
 import { CheckpointManager, WorkflowCheckpointState } from "./checkpoint.js";
 import { NoModelAvailableError } from "./models.js";
 import { acceptFix } from "./acceptance.js";
+import { MergeGuard, PostMergeGuard } from "./guard.js";
 import { IssueStages, discardIssueWorkflow, runIssueWorkflow } from "./issue-workflow.js";
 import { NetworkGuard, NetworkInterruptedError, isNetworkError } from "./network.js";
 import type { LineCoverage, MergeDecision } from "./proof.js";
@@ -37,6 +38,7 @@ export class FixerAgent implements IssueStages {
   /** Null when config/denylist.json cannot be read; then nothing is merged automatically. */
   private denylist: string[] | null = null;
   private network: NetworkGuard;
+  private guard: MergeGuard;
   private networkRetries = new Map<string, number>();
   /** True while the worktree was just created or reset and Tirion has not edited it. */
   private worktreeClean = false;
@@ -48,7 +50,8 @@ export class FixerAgent implements IssueStages {
     githubClient: GitHubClient,
     worktreeManager: GitWorktreeManager,
     checkpointManager: CheckpointManager,
-    network?: NetworkGuard
+    network?: NetworkGuard,
+    guard?: MergeGuard
   ) {
     this.config = config;
     this.logger = logger;
@@ -65,6 +68,9 @@ export class FixerAgent implements IssueStages {
         deadline: Number.isNaN(endsAt) ? null : endsAt,
       });
     this.denylist = loadDenylist();
+    this.guard =
+      guard ??
+      new PostMergeGuard({ config, logger, github: githubClient, sonar: sonarClient, worktrees: worktreeManager });
   }
 
   private async ensureOnline(where: string): Promise<boolean> {
@@ -435,6 +441,7 @@ export class FixerAgent implements IssueStages {
         `Fix only the SonarQube issue ${issue.rule} at ${path}:${issue.line}: ${issue.message}. Do not change behaviour.`,
       gate: "OK",
       denylist: this.denylist,
+      stateDir: this.config.stateDir,
       ask: (prompt) => this.worktreeManager.runTirionReview(worktreePath, prompt, `PR #${prNumber}`),
       logger: this.logger,
     });
@@ -470,14 +477,7 @@ export class FixerAgent implements IssueStages {
         if (prNumber && (await this.githubClient.isPullRequestMerged(prNumber))) {
             this.logger.infoLegacy(`already_merged: PR #${prNumber} was merged before a restart`);
             await this.finishIssue(state, issue.key, "merged", "already merged before restart");
-            
-            const resolved = await this.sonarClient.waitIssueResolved(
-              issue.key, 
-              this.config.baseBranch, 
-              600000, 
-              this.config.gatePollMs ?? 30000
-            );
-            this.logger.infoLegacy(resolved ? "verified_resolved" : "not_resolved");
+            await this.afterMerge(issue.key, prNumber);
             return;
         }
 
@@ -490,6 +490,11 @@ export class FixerAgent implements IssueStages {
             return;
         } else {
             const proof = await this.proveChange(state, issue, prNumber!);
+            const stopped = this.guard.stopReason();
+            if (stopped) {
+                proof.merge = false;
+                proof.reasons.unshift(stopped);
+            }
             this.logger.infoLegacy(
               `merge_proof: PR #${prNumber} merge=${proof.merge} reasons=${proof.reasons.join("; ") || "-"}`
             );
@@ -499,6 +504,7 @@ export class FixerAgent implements IssueStages {
                 await this.finishIssue(state, issue.key, "needs_approval", proof.reasons[0]);
                 return;
             }
+            await this.guard.beforeMerge({ pr: prNumber!, issueKey: issue.key, rule: issue.rule });
             mergeResult = await this.githubClient.mergePullRequest(
                 prNumber!,
                 `fix(sonarqube): resolve ${issue.key}`,
@@ -511,21 +517,27 @@ export class FixerAgent implements IssueStages {
             }
             if (!mergeResult) {
                 this.logger.warnLegacy(`merge_failed: Could not automatically merge PR #${prNumber}`);
+                await this.guard.mergeFailed(prNumber!);
                 await this.githubClient.addLabel(prNumber!, "needs-human");
                 await this.finishIssue(state, issue.key, "skipped", "merge_failed");
                 return;
             } else {
                 await this.finishIssue(state, issue.key, "merged", "successfully merged");
-                
-                const resolved = await this.sonarClient.waitIssueResolved(
-                  issue.key, 
-                  this.config.baseBranch, 
-                  600000, 
-                  this.config.gatePollMs ?? 30000
-                );
-                this.logger.infoLegacy(resolved ? "verified_resolved" : "not_resolved");
+                await this.afterMerge(issue.key, prNumber!);
             }
         }
       }
+  }
+
+  /** Check the base branch, then, unless the merge broke it, that SonarQube sees the issue as fixed. */
+  private async afterMerge(issueKey: string, prNumber: number): Promise<void> {
+    if ((await this.guard.afterMerge(prNumber)) === "broken") return;
+    const resolved = await this.sonarClient.waitIssueResolved(
+      issueKey,
+      this.config.baseBranch,
+      600000,
+      this.config.gatePollMs ?? 30000
+    );
+    this.logger.infoLegacy(resolved ? "verified_resolved" : "not_resolved");
   }
 }

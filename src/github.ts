@@ -171,7 +171,10 @@ export class GitHubClient {
         const existing = await this.findOpenPullRequest(params.head);
         if (existing) return existing;
       }
-      throw new Error(`GitHub API PR creation returned ${response.status}`);
+      const message = `GitHub API PR creation returned ${response.status}`;
+      const later = response.status >= 500 || response.status === 429 || /rate limit/i.test(errorText);
+      if (later) throw new ServiceUnavailableError(message);
+      throw new Error(message);
     }
 
     const data = (await response.json()) as { number: number; html_url: string };
@@ -275,6 +278,20 @@ export class GitHubClient {
       this.logger.errorLegacy(`Error merging pull request #${pullNumber}: ${msg}`);
       return false;
     }
+  }
+
+  /** Unlike isPullRequestMerged it throws when GitHub cannot be asked. */
+  public async getPullRequest(pullNumber: number): Promise<{ title: string; merged: boolean; mergeCommitSha: string | null }> {
+    const url = `${githubApiUrl()}/repos/${this.config.repoFullName}/pulls/${pullNumber}`;
+    const response = await fetch(url, { headers: this.getAuthHeaders() });
+    if (!response.ok) {
+      const body = await response.text();
+      const message = `GitHub API returned ${response.status} for PR #${pullNumber}`;
+      if (response.status >= 500 || isRateLimited(response, body)) throw new ServiceUnavailableError(message);
+      throw new Error(message);
+    }
+    const data = (await response.json()) as { title: string; merged?: boolean; merge_commit_sha?: string | null };
+    return { title: data.title, merged: data.merged === true, mergeCommitSha: data.merge_commit_sha ?? null };
   }
 
   public async isPullRequestMerged(pullNumber: number): Promise<boolean> {

@@ -7,6 +7,7 @@ import { ShepherdAgent } from "./shepherd.js";
 import { SonarQubeClient } from "./sonarqube.js";
 import { GitHubClient } from "./github.js";
 import { GitWorktreeManager } from "./worktree.js";
+import { PostMergeGuard } from "./guard.js";
 import { acquireLock, releaseLock, findOrphanTirionPids } from "./lock.js";
 import { execFileSync } from "child_process";
 
@@ -85,6 +86,16 @@ async function main() {
     logger.infoLegacy(`Max issues to fix limited to ${maxIssues}`);
   }
 
+  const guard = new PostMergeGuard({
+    config,
+    logger,
+    github: new GitHubClient(config, logger),
+    sonar: new SonarQubeClient(config, logger),
+    worktrees: new GitWorktreeManager(config, logger),
+  });
+  // Checks of merged changes that an earlier sweep could not finish come before any new work.
+  await guard.runPending();
+
   const workflow = new OmegaSonarWorkflow({
     config,
     logger,
@@ -103,6 +114,7 @@ async function main() {
       github: new GitHubClient(config, logger),
       sonar: new SonarQubeClient(config, logger),
       worktrees: new GitWorktreeManager(config, logger),
+      guard,
     });
     // A pull request the fixer was interrupted on is still the fixer's.
     await shepherd.run(finalState.currentPr ? [finalState.currentPr.number] : []);

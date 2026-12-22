@@ -6,11 +6,11 @@ import fs from "fs";
 import path from "path";
 import type { Config } from "./config.js";
 import { githubApiUrl, type GitHubClient, type OpenPullRequest } from "./github.js";
+import { isTransient, type MergeGuard } from "./guard.js";
 import { discardIssueWorkflow, runDurableWorkflow } from "./issue-workflow.js";
 import type { Logger } from "./logger.js";
 import { loadDenylist, proveMerge } from "./merge-proof.js";
-import { NoModelAvailableError, isQuotaError } from "./models.js";
-import { NetworkGuard, NetworkInterruptedError, ServiceUnavailableError, isNetworkError } from "./network.js";
+import { NetworkGuard, NetworkInterruptedError, ServiceUnavailableError } from "./network.js";
 import { isProductCode, oneLine } from "./proof.js";
 import type { SonarQubeClient } from "./sonarqube.js";
 import type { GitWorktreeManager } from "./worktree.js";
@@ -55,15 +55,8 @@ export interface ShepherdDeps {
     "fetchBaseSha" | "createPrWorktree" | "getPrChange" | "runTestsDetailed" | "coverageForFile" | "runTirionReview" | "removeWorktree"
   >;
   network?: Pick<NetworkGuard, "isOnline">;
-}
-
-/** Quota or network: nothing is wrong with the pull request, so stop and try again next sweep. */
-function isTransient(err: unknown): boolean {
-  if (err instanceof NoModelAvailableError || err instanceof NetworkInterruptedError || err instanceof ServiceUnavailableError) {
-    return true;
-  }
-  const message = err instanceof Error ? err.message : String(err);
-  return isNetworkError(message) || isQuotaError(message);
+  /** Checks the base branch after each merge. */
+  guard: MergeGuard;
 }
 
 /** What the fixer wrote into the pull request it opened. */
@@ -122,6 +115,12 @@ export class ShepherdAgent {
     logger.infoLegacy(`shepherd_start: ${open.length} open, ${selected.length} to judge`);
 
     for (const { pr } of selected) {
+      // Not judged at all while stopped: a verdict is given only once, and these can merge another night.
+      const stopped = this.deps.guard.stopReason();
+      if (stopped) {
+        logger.infoLegacy(`shepherd_paused: ${stopped}`);
+        break;
+      }
       try {
         await this.judge(pr);
       } catch (err: unknown) {
@@ -244,6 +243,7 @@ export class ShepherdAgent {
         `Fix only the SonarQube issue ${rule ?? "named in the title"} at ${file}${line ? `:${line}` : ""} (${pr.title}). Do not change behaviour.`,
       gate: j.gate!,
       denylist: this.denylist,
+      stateDir: this.deps.config.stateDir,
       ask: async (prompt) => {
         try {
           return await worktrees.runTirionReview(j.worktreePath!, prompt, `PR #${pr.number}`);
@@ -298,11 +298,18 @@ export class ShepherdAgent {
     }
     await this.comment(pr.number, j);
     if (j.verdict!.decision === "merged") {
-      const merged =
-        (await github.isPullRequestMerged(pr.number)) ||
-        (await github.mergePullRequest(pr.number, pr.title, pr.headSha, { throwOnRateLimit: true }));
-      if (merged) return;
+      let merged = await github.isPullRequestMerged(pr.number);
+      if (!merged) {
+        const issueKey = /\*\*Issue Key:\*\* `([^`]+)`/.exec(pr.body)?.[1];
+        await this.deps.guard.beforeMerge({ pr: pr.number, issueKey, rule: describePullRequest(pr).rule });
+        merged = await github.mergePullRequest(pr.number, pr.title, pr.headSha, { throwOnRateLimit: true });
+      }
+      if (merged) {
+        await this.deps.guard.afterMerge(pr.number);
+        return;
+      }
       if (!(await this.network.isOnline())) throw new NetworkInterruptedError("network offline during the merge", false);
+      await this.deps.guard.mergeFailed(pr.number);
       j.verdict = { decision: "kept", reasons: ["GitHub refused the merge"] };
       // The first comment announced a merge, so say that it did not happen.
       j.commented = false;

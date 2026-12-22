@@ -6,7 +6,7 @@ import { IssueStages, runIssueWorkflow } from "../src/issue-workflow.js";
 import { FixerAgent } from "../src/fixer.js";
 import { NoModelAvailableError } from "../src/models.js";
 import { NetworkGuard } from "../src/network.js";
-import { provenChange } from "./proven-change.js";
+import { provenChange, quietGuard } from "./proven-change.js";
 
 const issue = { key: "I1", rule: "rule1", component: "c", severity: "MINOR" };
 
@@ -98,7 +98,8 @@ describe("FixerAgent running the issue workflow", () => {
       github,
       wt,
       { save: vi.fn() } as any,
-      new NetworkGuard({ urls: ["http://x"], log: () => {}, probe: async () => true })
+      new NetworkGuard({ urls: ["http://x"], log: () => {}, probe: async () => true }),
+      quietGuard()
     );
   const newState = (...keys: string[]): any => ({
     phase: "fixing",
