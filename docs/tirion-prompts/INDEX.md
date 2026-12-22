@@ -35,3 +35,4 @@ Only the prompts of the later part of the build were kept (p26 onward), and a fe
 | [p39b-readme.md](p39b-readme.md) | `sess_882ab30408bb2910` | failed after 32s |
 | [p39b-readme.md](p39b-readme.md) | `sess_e9030910fe60f42d` | failed after 48s |
 | [p39b-readme.md](p39b-readme.md) | `sess_be24292e8a63aaac` | completed in 2m 49s |
+| [p40-verify-fixes.md](p40-verify-fixes.md) | `sess_1cf39b32f22177e7` | completed in 29s |

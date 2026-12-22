@@ -60,7 +60,10 @@ export interface LogSummary {
   lastTs?: string;
   /** Longest stretch with no process start/restart marker; undefined without two usable timestamps. */
   longestStretch?: Stretch;
+  /** Kills of the night process: lines starting `stale_lock: previous night`. */
   kills: number;
+  /** Sweeps resumed after a kill: lines starting `sweep_resume:`. */
+  sweepResumes: number;
   resumes: number;
   omegaWorkflowStart: number;
   omegaWorkflowResume: number;
@@ -107,6 +110,7 @@ export function summarizeLog(logFilePath: string): LogSummary {
     chainOk: detail.ok,
     ...(detail.brokenAt !== undefined ? { brokenAt: detail.brokenAt } : {}),
     kills: 0,
+    sweepResumes: 0,
     resumes: 0,
     omegaWorkflowStart: 0,
     omegaWorkflowResume: 0,
@@ -154,7 +158,8 @@ export function summarizeLog(logFilePath: string): LogSummary {
       summary.resumes++;
     } else if (result.startsWith("stale_lock:") || result.startsWith("sweep_resume:")) {
       marker = true;
-      summary.kills++;
+      if (result.startsWith("stale_lock: previous night")) summary.kills++;
+      else if (result.startsWith("sweep_resume:")) summary.sweepResumes++;
     } else if (result.startsWith("Starting Omega SonarQube Night Shift Crew")) {
       if (stamp) crewStarts.push(stamp.ms);
     }
@@ -233,7 +238,8 @@ export function formatVerifyTable(name: string, s: LogSummary): string {
       stretch ? `${formatDuration(stretch.ms)} (${stretch.from} to ${stretch.to})` : "n/a",
       stretch && stretch.ms >= MIN_STRETCH_MS ? "PASS" : "FAIL",
     ],
-    ["kills detected (stale_lock, sweep_resume)", String(s.kills), "info"],
+    ["kills of the night process (stale_lock: previous night)", String(s.kills), "info"],
+    ["sweeps resumed after a kill (sweep_resume)", String(s.sweepResumes), "info"],
     ["resumes (night_resume)", String(s.resumes), "info"],
     ["omega_workflow_start", String(s.omegaWorkflowStart), "info"],
     ["omega_workflow_resume", String(s.omegaWorkflowResume), "info"],
@@ -253,14 +259,15 @@ export function formatVerifyTable(name: string, s: LogSummary): string {
   const w1 = Math.max("Value".length, ...rows.map((r) => r[1].length));
   const line = (a: string, b: string, c: string) => `${a.padEnd(w0)} | ${b.padEnd(w1)} | ${c}`;
   const rule = `${"-".repeat(w0)}-+-${"-".repeat(w1)}-+-------`;
-  const verdict = rows.some((r) => r[2] === "FAIL") ? "FAIL" : "PASS";
+  const failed = rows.filter((r) => r[2] === "FAIL").map((r) => r[0]);
+  const verdict = failed.length === 0 ? "Overall: PASS" : `Overall: FAIL (failed: ${failed.join(", ")})`;
   return [
     `Log: ${name}`,
     line("Check", "Value", "Result"),
     rule,
     ...rows.map((r) => line(r[0], r[1], r[2])),
     rule,
-    `Overall: ${verdict} (hash chain ${s.chainOk ? "intact" : "BROKEN"})`,
+    verdict,
   ].join("\n");
 }
 
