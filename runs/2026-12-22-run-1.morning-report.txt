@@ -1,0 +1,1 @@
+Good morning. Last night the crew opened 9 pull requests and merged 23. 29 were refused before merge, mostly because no changed executable line is run by the tests. 1 issue could not be fixed. 8 items need you.

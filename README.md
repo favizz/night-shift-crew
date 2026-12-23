@@ -160,6 +160,7 @@ No log in this table contains merge-proof records. The merge rule in this README
 | 2026-12-20 | `2026-12-20-smoke-6.log` | 52 lines, 2 min | Smoke test on hono | 0 / 1 |
 | 2026-12-20 | `2026-12-20-run-1.log` | 1615 lines, 6 h | Night 20 to 21 Dec, 2 repos: 24 sweeps, 35 PRs opened, 0 merged | 0 / 35 |
 | 2026-12-21 | `2026-12-21-run-1.log` | 620 lines, 2 h | Follow-up on 21 Dec, 2 repos: 8 sweeps, 12 PRs opened | 10 / 1 |
+| 2026-12-22 | `2026-12-22-run-1.log` | 2684 lines, 6h 45m | Official night for this code, 21:00 to 03:45 WIB, 2 repos: 28 sweeps finished, 9 pull requests opened. Killed once by `scripts/supervise.sh` while Tirion was running, then resumed | 23 / 8 |
 
 The first nights used the earlier merge rule, an allowlist of SonarQube rules:
 
@@ -167,7 +168,13 @@ The first nights used the earlier merge rule, an allowlist of SonarQube rules:
 - The 21 Dec follow-up merged 10 changes under the old allowlist, and all 10 were benchmark files. That is why the merge rule now needs product code and covered lines.
 - The proven-merge rule, the Omega workflow, the Shepherd and the Guard came after these nights.
 
-The official night for this code: <!-- FILL: 22 Dec night link and numbers -->
+The official night for this code is [`runs/2026-12-22-run-1.log`](runs/2026-12-22-run-1.log) with its [morning report](runs/2026-12-22-run-1.morning-report.md). `npm run verify` on it prints PASS: hash chain intact, 6h 14m unbroken after the kill, 71 Omega workflows started and 1 resumed.
+
+- 21:30 WIB: `scripts/supervise.sh` SIGKILLed the whole night while Tirion was running ([`runs/drills.log`](runs/drills.log)). The night restarted without `--new-night`, kept its end time, and the log shows `stale_lock`, `night_resume`, `sweep_resume` and `omega_workflow_resume: PR #1 completed=[input, prepare_worktree, quality_gate, run_tests] next=[prove]`.
+- 23 pull requests merged: 1 by the Fixer and 22 by the Shepherd, which judged the open `fix/sonar-*` pull requests left over from earlier nights. 29 were refused by the reviewer (16 verdicts of `likely_wrong` in the night) or the proof rule (no changed executable line run by the tests, not product code). 8 are waiting with `needs-approval`, 1 issue could not be fixed.
+- After the merges, hono `main` still type-checks and its SonarQube gate on `main` is OK. No auto-revert was needed.
+- Not everything the reviewer approved is proven. [favizz/hono#14](https://github.com/favizz/hono/pull/14) (adds `method: c.req.raw.method` in the body limit middleware) was merged although my own dry run on 21 Dec had refused it. I re-checked it in Node: `new Request(existing, {method: existing.method, body})` behaves the same as without `method` for every method a `Request` can hold (TRACE, CONNECT and TRACK cannot be built at all). So it is harmless, but the reviewer is a model and does not give the same answer on every run.
+- The fork is the author's own copy of hono, not upstream, so nothing here reached the real hono project.
 
 ## What broke
 
